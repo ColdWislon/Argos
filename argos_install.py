@@ -251,7 +251,7 @@ if __name__ == "__main__":
 #|```
 #|
 #|- **Claude Code**: run `claude` once in this folder and accept the trust dialog, then `claude --agent lead`, or `--agent guide`.
-#|- **VS Code with Copilot**: trust the workspace, then choose `lead` or `guide`. The other agents are not in the list: the lead calls them. `setup` turns on the settings for the hooks in `.vscode/settings.json`.
+#|- **VS Code with Copilot** — Open the folder containing `.github/agents` and `argos.cfg`. Review the hooks before trusting the folder. Choose `lead` or `guide` in Copilot Chat. The lead calls the seven subagents. Ask the agent to run `python3 -m argos guard --agent` before starting verification. If the hook is inactive, check Workspace Trust and `chat.useHooks`, then open a new chat. Older VS Code versions may also offer `chat.useCustomAgentHooks`. Enable it if present. `setup` leaves existing VS Code settings and tasks untouched.
 #|- **Copilot CLI**: run `copilot --agent lead` once and trust the folder.
 #|
 #|To look at the demo first, without a simulator:
@@ -345,12 +345,14 @@ if __name__ == "__main__":
 #|
 #|The order of the events inside one instant was compared in Icarus Verilog 12, on the demo with its 585 possible faults switched off, and on a block with a gated clock, a clock made in a combinational block, a latch and a combinational reset: no signal ends an instant with another value, and nothing is added.
 #|
+#|Tested on the demo in VS Code 1.151.1 with GitHub Copilot Chat 0.79.0. After trusting the demo folder, Copilot listed 9 workspace agents, 14 skills and 10 hooks. Only `guide` and `lead` appeared in the agent picker. The report task generated the HTML report and the decisions task stopped without saving when cancelled. Separate tests ran the generated hook commands with simulated tool calls.
+#|
 #|**Never run:**
 #|
 #|- `start` on a server that asks for a password, a certificate or an SSH key.
 #|- Xcelium, IMC, Jasper and a real LSF. The commands come from the documentation. LSF was tested with an imitation, killed jobs included.
 #|- The agents as separate sessions with a real model. One model played the roles while the kit was written.
-#|- The window of VS Code. It shares the engine of Copilot CLI, but nobody has clicked through it with Argos.
+#|- A complete Copilot Chat session with a live model in VS Code. The Python tests use simulated tool responses for the decision cards.
 #|- `exam`, `sabotage`, `challenge`, `answer` and `fixed`. They are written and passed a static check. Expect to correct details there.
 #|
 #|Known holes of the demo environment: it never writes IRQ_STAT with only the second strobe set, and the event 0000 is left to chance. A saboteur should find both.
@@ -1660,6 +1662,7 @@ if __name__ == "__main__":
 #|    say("Show this card with your question tool, word for word, with its last line. Add nothing, fill nothing in.", "", text, "",
 #|        "Choices, in this order: " + ", ".join(choices) if choices else "No choices: the person writes." + (
 #|            " You may offer the readings you explained, neutrally." if group[0] == "question" else ""),
+#|        "For vscode/askQuestions, put the card in question, use header Decision and the choices as option labels. No recommended options.",
 #|        "For ask_user: message = the card, and requestedSchema = " + json.dumps(
 #|            {"type": "object", "properties": {"answer": field}, "required": ["answer"]}, ensure_ascii=False),
 #|        "Then: python3 -m argos heard " + token)
@@ -2828,7 +2831,8 @@ if __name__ == "__main__":
 #|    bad, age = guard(cfg), last_seen(cfg)
 #|    if age is None or age > 300:                                 # an agent that types this has just been seen by the wall
 #|        text = ("the wall between the agents is not active: it did not see this command. Claude Code: accept the trust dialog "
-#|                "of this folder, and do not use 'claude -p'. Copilot: trust the folder, and in VS Code set chat.useHooks and chat.useCustomAgentHooks to true")
+#|                "of this folder, and do not use 'claude -p'. Copilot: trust the folder and enable chat.useHooks in VS Code. "
+#|                "On older versions, also enable chat.useCustomAgentHooks if available")
 #|        if a.agent or os.environ.get("CLAUDECODE"):
 #|            bad.append(text)
 #|        else:
@@ -4361,6 +4365,13 @@ if __name__ == "__main__":
 #|    return x
 #|
 #|
+#|def prefilled(x):
+#|    """VS Code preselects options marked recommended in vscode/askQuestions."""
+#|    if isinstance(x, dict):
+#|        return "default" in x or bool(x.get("recommended")) or any(prefilled(v) for v in x.values())
+#|    return isinstance(x, list) and any(prefilled(v) for v in x)
+#|
+#|
 #|def offered(x):
 #|    """The choices the person saw, in their order. Copilot: enum. Claude Code: options, with a label."""
 #|    out = []
@@ -4397,7 +4408,7 @@ if __name__ == "__main__":
 #|        tmp = os.path.join(HOME, token + ".tmp")
 #|        with open(tmp, "w", encoding="utf-8") as f:
 #|            json.dump({"asked": [s for s in asked if token in s], "answer": said(got, token), "choices": offered(args),
-#|                       "filled": '"default"' in json.dumps(args), "time": time.time()}, f, ensure_ascii=False)
+#|                       "filled": prefilled(args), "time": time.time()}, f, ensure_ascii=False)
 #|        os.replace(tmp, os.path.join(HOME, token + ".json"))
 #|
 #|
@@ -7228,13 +7239,19 @@ if __name__ == "__main__":
 #|    if "__pycache__" not in have:
 #|        with open(ignore, "a") as f:
 #|            f.write("__pycache__/\nwork/\n")
-#|    if tool == "copilot":                                        # hooks of an agent file are off by default
+#|    if tool == "copilot":
 #|        vs = os.path.join(root, ".vscode", "settings.json")
-#|        want = '{\n  "chat.useHooks": true,\n  "chat.useCustomAgentHooks": true,\n  "chat.useCustomizationsInParentRepositories": true\n}\n'
+#|        want = '{\n  "chat.useHooks": true,\n  "chat.useCustomizationsInParentRepositories": true\n}\n'
 #|        if not os.path.exists(vs):
 #|            say(write(vs, want, force))
-#|        elif "chat.useCustomAgentHooks" not in open(vs, encoding="utf-8").read():
-#|            say("", "Add these lines to %s yourself:" % vs, want)
+#|        else:
+#|            try:
+#|                with open(vs, encoding="utf-8") as f:
+#|                    settings = json.load(f)
+#|            except ValueError:                                  # VS Code also accepts comments and trailing commas
+#|                settings = {}
+#|            if not isinstance(settings, dict) or settings.get("chat.useHooks") is not True:
+#|                say("Kept %s. Check that chat.useHooks is true in VS Code." % vs)
 #|        tasks = [{"label": "Argos: my decisions", "type": "process", "command": "python3", "args": ["-m", "argos", "decide"],
 #|                  "presentation": {"focus": True, "panel": "dedicated"}, "problemMatcher": []},
 #|                 {"label": "Argos: write the report", "type": "process", "command": "python3", "args": ["-m", "argos", "report"],
@@ -7245,7 +7262,8 @@ if __name__ == "__main__":
 #|    say("", "The wall between the agents is a hook. Without it, the agent who writes the checks could read the RTL.")
 #|    if tool == "copilot":
 #|        say("Trust this folder when Copilot asks: in a folder that is not trusted, hooks are silently ignored.",
-#|            "Then choose the agent 'lead' in the chat. The other agents are not in the list: the lead calls them.")
+#|            "If your version of VS Code also offers chat.useCustomAgentHooks, enable it.",
+#|            "Choose 'lead' in the chat for verification. The lead calls the seven subagents.")
 #|        if not guide and not os.environ.get("ARGOS_PLUGIN"):
 #|            say("For help and for your decisions in the chat, install the plugin: python3 -m argos plugin",
 #|                "If plugins are not allowed: python3 -m argos setup --for copilot --guide")
@@ -7684,7 +7702,7 @@ if __name__ == "__main__":
 #|   - for requirements: only what deserves a look, such as a word that Argos added, a limit, an order of events. If nothing does, say so in one line;
 #|   - for a situation declared impossible: the case that would prove the reason wrong;
 #|   - for a harmless fault: what the argument rests on.
-#|3. Ask with your question tool (`ask_user`): the card word for word, the line `[argos ...]` included, and its choices in their order. Do not translate it, do not shorten it, do not add a word. What you want to say goes in the chat, never in the card.
+#|3. Ask with your question tool. Copy the card word for word, including the line `[argos ...]` and its choices in their order. In VS Code use `vscode/askQuestions` with one question, header `Decision`, the card as `question` and each choice as an option label. Omit options for free text. Never preselect or recommend an answer. For `ask_user`, use the schema printed by Argos. Keep your comments in the chat.
 #|4. `python3 -m argos heard <mark>` with the letters of the card. Tell the person in one line what was recorded, in their words, then show the next card. No summary of the previous ones.
 #|
 #|If they ask something instead of deciding, answer it, then show the card again.
@@ -7958,7 +7976,7 @@ if __name__ == "__main__":
 #|| `CUMSTS`, "timescale directive missing" | add `-timescale 1ns/1ps` to the build |
 #|| "the copy does not behave like the design" | report it: a copy with every fault off must be transparent |
 #|| "the pins are not observed" | `argos_pins.sv` must be compiled with the design. A library compiled apart (`-makelib`) hides the RTL from Argos |
-#|| `argos guard` says that the wall is not active | the hooks do not run: trust the folder, in Claude Code (`claude -p` never does) and in Copilot. In VS Code, `chat.useHooks` and `chat.useCustomAgentHooks` must be true |
+#|| `argos guard` says that the wall is not active | Trust the folder in Claude Code or Copilot. Avoid `claude -p`. In VS Code enable `chat.useHooks`. Older versions may also require `chat.useCustomAgentHooks` if available. |
 #|
 #|## Waves
 #|
@@ -16052,6 +16070,25 @@ if __name__ == "__main__":
 #|        self.assertTrue(self.judge("hunter", "run_in_terminal", command="imc -batch"))
 #|        self.assertTrue(self.judge("stimulus", "replace_string_in_file", filePath=os.path.join(self.d, "tb/checks.svh")))
 #|
+#|    def test_vscode_pre_tool_use(self):
+#|        import contextlib
+#|        import io
+#|        from unittest.mock import patch
+#|        cfg = self.cfg()
+#|        for path, denied in (("spec/s.md", False), ("rtl/m.sv", True)):
+#|            payload = {"tool_name": "read_file", "tool_input": {"filePath": os.path.join(self.d, path)},
+#|                       "tool_use_id": "read-1", "cwd": self.d}
+#|            out = io.StringIO()
+#|            with patch.dict(os.environ, ARGOS_CONFIG=cfg.path), contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+#|                code = wall.main(["wall.py", "oracle", "copilot"], io.StringIO(json.dumps(payload)))
+#|            self.assertEqual(code, 0)
+#|            if denied:
+#|                decision = json.loads(out.getvalue())["hookSpecificOutput"]
+#|                self.assertEqual(decision["hookEventName"], "PreToolUse")
+#|                self.assertEqual(decision["permissionDecision"], "deny")
+#|            else:
+#|                self.assertEqual(out.getvalue(), "")
+#|
 #|
 #|class Hunts(Tmp):
 #|    def test_open_suspicion(self):
@@ -16156,6 +16193,26 @@ if __name__ == "__main__":
 #|
 #|    def decisions(self):
 #|        return [(a["decision"], a["why"]) for a in ledger.Ledger(self.c).load("approvals")]
+#|
+#|    def test_vscode_question(self):
+#|        import io
+#|
+#|        def answer(recommended=False, skipped=False):
+#|            token, card, choices = self.cards.card(self.c, self.cards.find(self.c, "REQ-001"))
+#|            options = [{"label": label, "recommended": recommended and label == "Accept"} for label in choices]
+#|            question = {"header": "Decision", "question": card, "options": options, "multiSelect": False}
+#|            result = {"selected": [] if skipped else ["Accept"], "freeText": None, "skipped": skipped}
+#|            self.heard.main(io.StringIO(json.dumps({
+#|                "tool_name": "vscode_askQuestions", "tool_input": {"questions": [question]},
+#|                "tool_response": json.dumps({"answers": {"Decision": result}})})))
+#|            self.cards.heard(self.c, token)
+#|
+#|        with self.assertRaisesRegex(Stop, "already filled"):
+#|            answer(recommended=True)
+#|        answer(skipped=True)
+#|        self.assertEqual(self.decisions(), [])
+#|        answer()
+#|        self.assertEqual(self.decisions(), [("approved", "")])
 #|
 #|    def test_accept_and_refuse(self):
 #|        for a in ("User responded: Later", "User responded: what about EN=0?", "User cancelled the request.",
@@ -16263,6 +16320,22 @@ if __name__ == "__main__":
 #|
 #|
 #|class Installed(Tmp):
+#|    def test_vscode_settings(self):
+#|        from argos import setup
+#|        self.cfg()
+#|        os.symlink(os.path.join(ROOT, "argos"), os.path.join(self.d, "argos"))
+#|        setup.setup("copilot", root=self.d, guide=True)
+#|        settings = os.path.join(self.d, ".vscode", "settings.json")
+#|        with open(settings) as f:
+#|            config = json.load(f)
+#|        self.assertIs(config["chat.useHooks"], True)
+#|        self.assertNotIn("chat.useCustomAgentHooks", config)
+#|        with open(settings, "w") as f:
+#|            f.write('{"chat.useHooks": false}')
+#|        setup.setup("copilot", root=self.d, guide=True, force=True)
+#|        with open(settings) as f:
+#|            self.assertEqual(json.load(f), {"chat.useHooks": False})
+#|
 #|    def test_the_nearest_argos(self):
 #|        """The hook starts at the root of the repository, where another argos/ may lie: the demo inside the kit."""
 #|        import subprocess

@@ -35,7 +35,7 @@ Several simulations share one elaborated snapshot. They only read it.
 | `CUMSTS`, "timescale directive missing" | add `-timescale 1ns/1ps` to the build |
 | "the copy does not behave like the design" | report it: a copy with every fault off must be transparent |
 | "the pins are not observed" | `argos_pins.sv` must be compiled with the design. A library compiled apart (`-makelib`) hides the RTL from Argos |
-| `argos guard` says that the wall is not active | the hooks do not run: trust the folder, in Claude Code (`claude -p` never does) and in Copilot. In VS Code, `chat.useHooks` and `chat.useCustomAgentHooks` must be true |
+| `argos guard` says that the wall is not active | Trust the folder in Claude Code or Copilot. Avoid `claude -p`. In VS Code enable `chat.useHooks`. Older versions may also require `chat.useCustomAgentHooks` if available. |
 
 ## Waves
 

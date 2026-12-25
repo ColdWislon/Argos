@@ -277,6 +277,7 @@ def show_card(cfg, name=None, group=None, reason=False):
     say("Show this card with your question tool, word for word, with its last line. Add nothing, fill nothing in.", "", text, "",
         "Choices, in this order: " + ", ".join(choices) if choices else "No choices: the person writes." + (
             " You may offer the readings you explained, neutrally." if group[0] == "question" else ""),
+        "For vscode/askQuestions, put the card in question, use header Decision and the choices as option labels. No recommended options.",
         "For ask_user: message = the card, and requestedSchema = " + json.dumps(
             {"type": "object", "properties": {"answer": field}, "required": ["answer"]}, ensure_ascii=False),
         "Then: python3 -m argos heard " + token)

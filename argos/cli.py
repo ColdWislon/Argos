@@ -774,7 +774,8 @@ def c_guard(cfg, a):
     bad, age = guard(cfg), last_seen(cfg)
     if age is None or age > 300:                                 # an agent that types this has just been seen by the wall
         text = ("the wall between the agents is not active: it did not see this command. Claude Code: accept the trust dialog "
-                "of this folder, and do not use 'claude -p'. Copilot: trust the folder, and in VS Code set chat.useHooks and chat.useCustomAgentHooks to true")
+                "of this folder, and do not use 'claude -p'. Copilot: trust the folder and enable chat.useHooks in VS Code. "
+                "On older versions, also enable chat.useCustomAgentHooks if available")
         if a.agent or os.environ.get("CLAUDECODE"):
             bad.append(text)
         else:

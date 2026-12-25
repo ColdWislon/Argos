@@ -244,13 +244,19 @@ def setup(tool, force=False, root=".", guide=False):
     if "__pycache__" not in have:
         with open(ignore, "a") as f:
             f.write("__pycache__/\nwork/\n")
-    if tool == "copilot":                                        # hooks of an agent file are off by default
+    if tool == "copilot":
         vs = os.path.join(root, ".vscode", "settings.json")
-        want = '{\n  "chat.useHooks": true,\n  "chat.useCustomAgentHooks": true,\n  "chat.useCustomizationsInParentRepositories": true\n}\n'
+        want = '{\n  "chat.useHooks": true,\n  "chat.useCustomizationsInParentRepositories": true\n}\n'
         if not os.path.exists(vs):
             say(write(vs, want, force))
-        elif "chat.useCustomAgentHooks" not in open(vs, encoding="utf-8").read():
-            say("", "Add these lines to %s yourself:" % vs, want)
+        else:
+            try:
+                with open(vs, encoding="utf-8") as f:
+                    settings = json.load(f)
+            except ValueError:                                  # VS Code also accepts comments and trailing commas
+                settings = {}
+            if not isinstance(settings, dict) or settings.get("chat.useHooks") is not True:
+                say("Kept %s. Check that chat.useHooks is true in VS Code." % vs)
         tasks = [{"label": "Argos: my decisions", "type": "process", "command": "python3", "args": ["-m", "argos", "decide"],
                   "presentation": {"focus": True, "panel": "dedicated"}, "problemMatcher": []},
                  {"label": "Argos: write the report", "type": "process", "command": "python3", "args": ["-m", "argos", "report"],
@@ -261,7 +267,8 @@ def setup(tool, force=False, root=".", guide=False):
     say("", "The wall between the agents is a hook. Without it, the agent who writes the checks could read the RTL.")
     if tool == "copilot":
         say("Trust this folder when Copilot asks: in a folder that is not trusted, hooks are silently ignored.",
-            "Then choose the agent 'lead' in the chat. The other agents are not in the list: the lead calls them.")
+            "If your version of VS Code also offers chat.useCustomAgentHooks, enable it.",
+            "Choose 'lead' in the chat for verification. The lead calls the seven subagents.")
         if not guide and not os.environ.get("ARGOS_PLUGIN"):
             say("For help and for your decisions in the chat, install the plugin: python3 -m argos plugin",
                 "If plugins are not allowed: python3 -m argos setup --for copilot --guide")

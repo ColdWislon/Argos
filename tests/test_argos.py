@@ -316,6 +316,25 @@ class Roles(Tmp):
         self.assertTrue(self.judge("hunter", "run_in_terminal", command="imc -batch"))
         self.assertTrue(self.judge("stimulus", "replace_string_in_file", filePath=os.path.join(self.d, "tb/checks.svh")))
 
+    def test_vscode_pre_tool_use(self):
+        import contextlib
+        import io
+        from unittest.mock import patch
+        cfg = self.cfg()
+        for path, denied in (("spec/s.md", False), ("rtl/m.sv", True)):
+            payload = {"tool_name": "read_file", "tool_input": {"filePath": os.path.join(self.d, path)},
+                       "tool_use_id": "read-1", "cwd": self.d}
+            out = io.StringIO()
+            with patch.dict(os.environ, ARGOS_CONFIG=cfg.path), contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+                code = wall.main(["wall.py", "oracle", "copilot"], io.StringIO(json.dumps(payload)))
+            self.assertEqual(code, 0)
+            if denied:
+                decision = json.loads(out.getvalue())["hookSpecificOutput"]
+                self.assertEqual(decision["hookEventName"], "PreToolUse")
+                self.assertEqual(decision["permissionDecision"], "deny")
+            else:
+                self.assertEqual(out.getvalue(), "")
+
 
 class Hunts(Tmp):
     def test_open_suspicion(self):
@@ -420,6 +439,26 @@ class Chat(Tmp):
 
     def decisions(self):
         return [(a["decision"], a["why"]) for a in ledger.Ledger(self.c).load("approvals")]
+
+    def test_vscode_question(self):
+        import io
+
+        def answer(recommended=False, skipped=False):
+            token, card, choices = self.cards.card(self.c, self.cards.find(self.c, "REQ-001"))
+            options = [{"label": label, "recommended": recommended and label == "Accept"} for label in choices]
+            question = {"header": "Decision", "question": card, "options": options, "multiSelect": False}
+            result = {"selected": [] if skipped else ["Accept"], "freeText": None, "skipped": skipped}
+            self.heard.main(io.StringIO(json.dumps({
+                "tool_name": "vscode_askQuestions", "tool_input": {"questions": [question]},
+                "tool_response": json.dumps({"answers": {"Decision": result}})})))
+            self.cards.heard(self.c, token)
+
+        with self.assertRaisesRegex(Stop, "already filled"):
+            answer(recommended=True)
+        answer(skipped=True)
+        self.assertEqual(self.decisions(), [])
+        answer()
+        self.assertEqual(self.decisions(), [("approved", "")])
 
     def test_accept_and_refuse(self):
         for a in ("User responded: Later", "User responded: what about EN=0?", "User cancelled the request.",
@@ -527,6 +566,22 @@ class Chat(Tmp):
 
 
 class Installed(Tmp):
+    def test_vscode_settings(self):
+        from argos import setup
+        self.cfg()
+        os.symlink(os.path.join(ROOT, "argos"), os.path.join(self.d, "argos"))
+        setup.setup("copilot", root=self.d, guide=True)
+        settings = os.path.join(self.d, ".vscode", "settings.json")
+        with open(settings) as f:
+            config = json.load(f)
+        self.assertIs(config["chat.useHooks"], True)
+        self.assertNotIn("chat.useCustomAgentHooks", config)
+        with open(settings, "w") as f:
+            f.write('{"chat.useHooks": false}')
+        setup.setup("copilot", root=self.d, guide=True, force=True)
+        with open(settings) as f:
+            self.assertEqual(json.load(f), {"chat.useHooks": False})
+
     def test_the_nearest_argos(self):
         """The hook starts at the root of the repository, where another argos/ may lie: the demo inside the kit."""
         import subprocess

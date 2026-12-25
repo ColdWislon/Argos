@@ -38,6 +38,13 @@ def parsed(x):
     return x
 
 
+def prefilled(x):
+    """VS Code preselects options marked recommended in vscode/askQuestions."""
+    if isinstance(x, dict):
+        return "default" in x or bool(x.get("recommended")) or any(prefilled(v) for v in x.values())
+    return isinstance(x, list) and any(prefilled(v) for v in x)
+
+
 def offered(x):
     """The choices the person saw, in their order. Copilot: enum. Claude Code: options, with a label."""
     out = []
@@ -74,7 +81,7 @@ def main(stdin):
         tmp = os.path.join(HOME, token + ".tmp")
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump({"asked": [s for s in asked if token in s], "answer": said(got, token), "choices": offered(args),
-                       "filled": '"default"' in json.dumps(args), "time": time.time()}, f, ensure_ascii=False)
+                       "filled": prefilled(args), "time": time.time()}, f, ensure_ascii=False)
         os.replace(tmp, os.path.join(HOME, token + ".json"))
 
 

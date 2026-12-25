@@ -186,7 +186,7 @@ python3 -m argos spec import
 ```
 
 - **Claude Code**: run `claude` once in this folder and accept the trust dialog, then `claude --agent lead`, or `--agent guide`.
-- **VS Code with Copilot**: trust the workspace, then choose `lead` or `guide`. The other agents are not in the list: the lead calls them. `setup` turns on the settings for the hooks in `.vscode/settings.json`.
+- **VS Code with Copilot** — Open the folder containing `.github/agents` and `argos.cfg`. Review the hooks before trusting the folder. Choose `lead` or `guide` in Copilot Chat. The lead calls the seven subagents. Ask the agent to run `python3 -m argos guard --agent` before starting verification. If the hook is inactive, check Workspace Trust and `chat.useHooks`, then open a new chat. Older VS Code versions may also offer `chat.useCustomAgentHooks`. Enable it if present. `setup` leaves existing VS Code settings and tasks untouched.
 - **Copilot CLI**: run `copilot --agent lead` once and trust the folder.
 
 To look at the demo first, without a simulator:
@@ -280,12 +280,14 @@ Run in the real Copilot CLI 1.0.129, with a script in the place of the model: th
 
 The order of the events inside one instant was compared in Icarus Verilog 12, on the demo with its 585 possible faults switched off, and on a block with a gated clock, a clock made in a combinational block, a latch and a combinational reset: no signal ends an instant with another value, and nothing is added.
 
+Tested on the demo in VS Code 1.151.1 with GitHub Copilot Chat 0.79.0. After trusting the demo folder, Copilot listed 9 workspace agents, 14 skills and 10 hooks. Only `guide` and `lead` appeared in the agent picker. The report task generated the HTML report and the decisions task stopped without saving when cancelled. Separate tests ran the generated hook commands with simulated tool calls.
+
 **Never run:**
 
 - `start` on a server that asks for a password, a certificate or an SSH key.
 - Xcelium, IMC, Jasper and a real LSF. The commands come from the documentation. LSF was tested with an imitation, killed jobs included.
 - The agents as separate sessions with a real model. One model played the roles while the kit was written.
-- The window of VS Code. It shares the engine of Copilot CLI, but nobody has clicked through it with Argos.
+- A complete Copilot Chat session with a live model in VS Code. The Python tests use simulated tool responses for the decision cards.
 - `exam`, `sabotage`, `challenge`, `answer` and `fixed`. They are written and passed a static check. Expect to correct details there.
 
 Known holes of the demo environment: it never writes IRQ_STAT with only the second strobe set, and the event 0000 is left to chance. A saboteur should find both.

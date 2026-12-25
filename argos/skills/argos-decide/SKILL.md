@@ -27,7 +27,7 @@ With many cards, propose an order: the questions first, because agents stop on t
    - for requirements: only what deserves a look, such as a word that Argos added, a limit, an order of events. If nothing does, say so in one line;
    - for a situation declared impossible: the case that would prove the reason wrong;
    - for a harmless fault: what the argument rests on.
-3. Ask with your question tool (`ask_user`): the card word for word, the line `[argos ...]` included, and its choices in their order. Do not translate it, do not shorten it, do not add a word. What you want to say goes in the chat, never in the card.
+3. Ask with your question tool. Copy the card word for word, including the line `[argos ...]` and its choices in their order. In VS Code use `vscode/askQuestions` with one question, header `Decision`, the card as `question` and each choice as an option label. Omit options for free text. Never preselect or recommend an answer. For `ask_user`, use the schema printed by Argos. Keep your comments in the chat.
 4. `python3 -m argos heard <mark>` with the letters of the card. Tell the person in one line what was recorded, in their words, then show the next card. No summary of the previous ones.
 
 If they ask something instead of deciding, answer it, then show the card again.
