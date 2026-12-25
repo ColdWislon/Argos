@@ -6,6 +6,8 @@ The goal is not to reach 100 % coverage. It is to find the bugs, then to show a 
 
 ## Use it
 
+Take the kit: `git clone https://github.com/ColdWislon/Argos.git`. To use Argos you only need one file of it, `argos_install.py`, and Python 3.6 or later: nothing else is downloaded, so you can also copy that file to a machine without internet.
+
 **1. Give it the repository of your block**, Git or SVN:
 
 ```
@@ -244,6 +246,14 @@ Give `second-reader`, `skeptic` and `hunter` another model than the others when 
 | `demo/` | a small event queue with an APB interface: specification, RTL, environment, ledger |
 | `demo/before/` | the conventional environment used for the comparison |
 | `tests/` | tests of the scripts, with an imitation of LSF: `python3 -m unittest discover tests` |
+
+Only in the Git repository, not in the installer:
+
+| File | Content |
+|---|---|
+| `argos_install.py` | the whole kit in one file, made by `dev/build.py` |
+| `docs/demo_report.html` | the page of the demo. Download it and open it in a browser |
+| `DEVELOPMENT.md`, `dev/` | how to change Argos, and the sources of the page |
 
 `python3 -m argos help` lists the commands. To replay the discovery of the bug, move `demo/argos_data/fixes` and `demo/argos_data/bugs.jsonl` away, then run `argos regress`.
 

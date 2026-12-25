@@ -1,0 +1,4 @@
+* text=auto eol=lf
+argos_install.py linguist-generated
+argos/report.html linguist-generated
+docs/demo_report.html linguist-generated

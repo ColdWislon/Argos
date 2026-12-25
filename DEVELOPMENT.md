@@ -1,0 +1,78 @@
+# Changing Argos
+
+To use Argos, read `README.md`. This page is for the person, or the agent, who changes it.
+
+## Start
+
+```
+git clone https://github.com/ColdWislon/Argos.git && cd Argos
+python3 -m unittest discover tests        # no simulator needed
+python3 dev/build.py --check              # the generated files are up to date
+```
+
+The scripts use the standard library of Python 3.6 or later, and nothing else. Keep it so: they run on farm machines without internet.
+
+## After a change
+
+1. Edit the sources, never the generated files.
+2. `python3 dev/build.py`
+3. `python3 -m unittest discover tests`
+4. For a change of the page: `python3 dev/check_page.py` (needs Playwright), on a report made again.
+5. For a new version: `__version__` in `argos/__init__.py`, then step 2 again.
+6. Commit the sources and the generated files together.
+
+| Generated | From |
+|---|---|
+| `argos/report.html` | `dev/page/`: `page.html`, `style.css`, `app.js`, `font.css` |
+| `argos_install.py` | `dev/installer_head.py`, then `README.md`, `argos/`, `demo/` and `tests/`, as plain text |
+| `docs/demo_report.html` | the command `report` on the demo, copied by hand |
+
+## Run the demo
+
+It needs Verilator (tried with 5.054 only) and its UVM (tried with commit `5d72b661`):
+
+```
+git clone https://github.com/chipsalliance/uvm-verilator ~/uvm-verilator
+export UVM_HOME=~/uvm-verilator PYTHONPATH=$PWD
+cp -r demo /tmp/evq && cd /tmp/evq        # a copy: the commands write in argos_data/
+python3 -m argos doctor
+python3 -m argos regress
+python3 -m argos train                    # injected faults: about 13 minutes on two cores
+python3 -m argos report
+```
+
+The builds and the page go in `/tmp/argos/evq`, or in `$ARGOS_WORK/evq`. `demo/argos_xcelium.cfg` is the same project for Xcelium.
+
+`demo/argos_data/` is the evidence that the README quotes. Replace it only with a complete new measurement, and correct the figures in the README with it.
+
+## Where things are, in `argos/`
+
+| Subject | Files |
+|---|---|
+| Commands | `cli.py`. Each command calls one of the files below |
+| Settings | `cfg.py`, `argos.cfg.example`, `guess.py` (fills them for a new project), `tools.py` (simulators and farms) |
+| From a repository to a project | `start.py`, `sources.py`, `setup.py` (Claude Code, Copilot, plugin), `here.py` (where you are) |
+| Specification | `spec.py`, `req.py` |
+| Simulation | `sim.py`, `farm.py` (LSF or this machine), `doctor.py` |
+| Events crossed in time | `timing.py` |
+| Injected faults | `faults.py` (makes them), `svread.py` (reads the RTL), `campaign.py` (measures), `ask.py`, `sabotage.py` |
+| Bugs and attacks | `bugs.py`, `hunt.py` |
+| Evidence and verdict | `ledger.py`, `state.py`, `case.py`, `result.py`, `links.py`, `report.py`, `plan.py` |
+| Decisions of a person | `approve.py`, `cards.py`, `heard.py` |
+| Protections | `wall.py` (who may read what), `guard.py` (what must not change) |
+| Used by the test bench | `sv/argos_pkg.sv`, `sv/argos_mut_pkg.sv` |
+| Agents and skills | `agents/`, `skills/` |
+
+## Rules that hold the whole thing
+
+- **Every number comes from a script**, never from an agent. A run passes only if it proves that it passed.
+- **The oracle never reads the RTL.** `wall.py` enforces it. A change that opens the wall removes the reason to trust a check.
+- **Only a person decides**: a requirement, a harmless fault, a closed bug. No script and no agent may record it in their place.
+- **A fault that is switched off changes nothing**, not even the order of events inside one instant. See `Maker._silence` and `edges` in `faults.py`.
+- **Nothing is committed or pushed** in the repositories that a user gives.
+- **No MCP server**: the kit must work where they are forbidden.
+- **No network** in the page or in the scripts, except to fetch the repositories that the user names.
+
+## What is left to try
+
+The list "Never run" in `README.md`. First of all: Xcelium, a real LSF farm, and the agents with a real model.
