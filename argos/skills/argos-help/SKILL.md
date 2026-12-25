@@ -23,7 +23,7 @@ The specification becomes requirements. An agent who never sees the RTL writes t
 | without it: copy the folder `argos/` of the kit next to your test bench, go there, then `python3 -m argos setup --for copilot` | terminal |
 | `python3 -m argos config` lists the lines to check, then `python3 -m argos doctor` tries them | terminal |
 | `python3 -m argos spec import` | terminal |
-| open this folder, trust it, choose the agent `lead`: "Verify this block" | chat |
+| in a trusted project, use `/argos-verify` in VS Code or ask `lead` to verify or continue. Preview with `python3 -m argos auto --plan` | chat or terminal |
 | answer and accept: agent `guide`, or `python3 -m argos decide` | chat or terminal |
 | `python3 -m argos report` | terminal |
 

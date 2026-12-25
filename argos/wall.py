@@ -8,6 +8,7 @@ import json
 import os
 import re
 import sys
+import tempfile
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -60,7 +61,10 @@ class Wall(object):
         secret = [os.path.join(w, "sealed"), os.path.join(l, "sealed")]
         copies = [os.path.join(w, x) for x in ("injected", "rtl_fixed", "build", "ask", "campaign")]
         about_rtl = [os.path.join(l, x) for x in ("faults.jsonl", "hunts.jsonl", "bugs.jsonl", "fixes", "exams.jsonl")]
+        automatic = os.path.join(w, "auto")
         self.never_read = list(secret)
+        if role != "lead":
+            self.never_read.append(automatic)                     # simulation logs may disclose the design or the checks
         if role == "second-reader":
             self.never_read += [l] + tb
         if role in ("reader", "second-reader", "oracle"):
@@ -70,7 +74,8 @@ class Wall(object):
         if role == "skeptic":
             self.never_read += [os.path.join(l, "hunts.jsonl")]
         here = os.path.dirname(os.path.abspath(__file__))
-        self.never_write = rtl + [cfg.path, l, here, os.path.join(w, "cards"), HOME] + cfg.spec_files()
+        self.never_write = rtl + [cfg.path, l, here, automatic, os.path.join(w, "auto-lead.json"),
+                                  os.path.join(w, "cards"), HOME] + cfg.spec_files()
         if role != "oracle":
             self.never_write += self.checks
         if role in ("reader", "second-reader", "skeptic", "saboteur", "lead", "guide"):
@@ -131,6 +136,8 @@ class Wall(object):
         return None
 
     def command(self, cmd):
+        if self.role != "lead" and re.search(r"\bargos(?:\s+(?:-q|--quiet|(?:-c|--config)\s+\S+))*\s+(?:bg\s+)?auto\b", cmd):
+            return "only the lead runs the verification plan"
         if re.search(r"argos(?:\.\w+)?(?:\s+-c\s+\S+|\s+-q|\s+--quiet)*\s+(?:approve\s+\S+\s+[^\s;|&]|reject\b|question\s+answer\b)", cmd):
             return "this decision belongs to a person. Leave it, and go on with the tasks that do not depend on it"
         if re.search(r"argos\b.*\sdecide\b|\bheard\.py\b|\.argos\b", cmd):
@@ -198,11 +205,46 @@ def last_seen(cfg):
         return None
 
 
+def guard_receipt(cfg, role, tool, args, session):
+    """Issue a single-use receipt for the specific guard or auto command."""
+    if not EXEC.search(tool) or role not in ("lead", "guide") or not isinstance(args, dict):
+        return
+    cmd = args.get("command", "")
+    if not isinstance(cmd, str):
+        return
+    match = re.fullmatch(r"\s*(?:cd [^;&|\n]+ && )?(?:python3?(?:\.\d+)? -m argos|(?:\S*/)?argos)"
+                         r"(?:\s+(?:-q|--quiet|(?:-c|--config)\s+\S+))*\s+"
+                         r"(?:guard\s+--agent(?:\s+(lead|guide))?|(?:bg\s+)?(auto))\s*", cmd)
+    if not match or (match.group(1) or "lead") != role:
+        return
+    os.makedirs(cfg.work, exist_ok=True)
+    with tempfile.NamedTemporaryFile(mode="w", dir=cfg.work, delete=False) as f:
+        json.dump({"time": time.time(), "session": session, "config": os.path.realpath(cfg.path)}, f)
+    os.replace(f.name, os.path.join(cfg.work, (match.group(2) or "guard") + "-" + role + ".json"))
+
+
+def consume_guard(cfg, role, action="guard"):
+    """Consume once, even if two processes try to check the same receipt."""
+    path = os.path.join(cfg.work, action + "-" + role + ".json")
+    try:
+        with tempfile.TemporaryDirectory(dir=cfg.work) as tmp:
+            consumed = os.path.join(tmp, "receipt")
+            os.replace(path, consumed)
+            with open(consumed) as f:
+                data = json.load(f)
+        session = os.environ.get("CLAUDE_CODE_SESSION_ID") or os.environ.get("COPILOT_SESSION_ID")
+        return (0 <= time.time() - data["time"] <= 60 and data["config"] == os.path.realpath(cfg.path)
+                and (not session or data["session"] == session))
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+
+
 def seen(cfg, role, seconds):
     """Has the wall seen this role in the last seconds?"""
     try:
         with open(os.path.join(cfg.work, "wall.log")) as f:
-            return any(l.split()[1] == role and time.time() - int(l.split()[0]) <= seconds for l in f.readlines()[-40:])
+            return any(len(parts) == 4 and parts[1] == role and parts[3] == "ok" and 0 <= time.time() - int(parts[0]) <= seconds
+                       for parts in (line.split() for line in f.readlines()[-40:]))
     except (OSError, IndexError, ValueError):
         return False
 
@@ -232,6 +274,8 @@ def main(argv, stdin):
             w.cfg, w.role, w.checks, w.never_read = cfg, role, [], []
             w.never_write = [HOME, os.path.dirname(os.path.abspath(__file__))]
         why = w.judge(tool, args or {}, d.get("cwd") or os.getcwd())
+        if not why:
+            guard_receipt(cfg, role, tool, args, d.get("session_id") or d.get("sessionId"))
         judged = True
         note(cfg, role, tool, why)
     except SystemExit as x:

@@ -53,6 +53,10 @@ def tasks(cfg, limit=8, st=None):
     if not rq.spec.docs:
         add("script", "Import the specification", "argos spec import")
         return out[:limit]
+    changed = rq.spec.outdated()
+    if changed:
+        add("script", "Check the specification sources and import them again: " + ", ".join(changed), "argos spec import")
+        return out[:limit]
     gaps, total, _ = rq.gaps()
     if gaps:
         add("reader", "Read the specification: %d of %d pieces of text are left" % (len(gaps), total),
@@ -81,6 +85,11 @@ def tasks(cfg, limit=8, st=None):
     cr = Crossings(cfg)
     if not cr.events:
         add("oracle", "Declare the events and states to cross in time", "argos events help")
+    if not bench:
+        if not unsure:                                           # its interfaces follow from the specification that a person accepted
+            add("stimulus", "Write the test bench: there is none yet", "Its file list goes in %s, with argos/sv/argos_pkg.sv first." % cfg.get("project", "files"),
+                "An example that compiles: argos/example (demo/tb in the kit). Then: argos doctor")
+        return out[:limit]                                       # checks need a bench to live in
     code = implemented(cfg)
     todo = [r for r in rq.all if r["id"] not in code and r["id"] not in unsure]      # no check before the approval
     if todo:
@@ -95,11 +104,6 @@ def tasks(cfg, limit=8, st=None):
         add("oracle", "The test bench still checks requirements that were dropped: %s" % some(ghosts),
             "Remove these checks, or a correct design will fail.")
     # ---- simulations
-    if not bench:
-        if not unsure:                                           # its interfaces follow from the specification that a person accepted
-            add("stimulus", "Write the test bench: there is none yet", "Its file list goes in %s, with argos/sv/argos_pkg.sv first." % cfg.get("project", "files"),
-                "An example that compiles: argos/example (demo/tb in the kit). Then: argos doctor")
-        return out[:limit]
     if st is None:
         return out[:limit]
     if not st.runs:
@@ -115,7 +119,8 @@ def tasks(cfg, limit=8, st=None):
         elif b["status"] == "confirmed" and not b.get("masked"):
             add("hunter", "%s hides what is behind it" % b["id"], "Write a temporary fix, so that the hunt goes on: argos fix %s fix.json" % b["id"])
     # ---- hunts and blind spots, side by side
-    faults = [f for f in led.load("faults") if not f.get("settled")]
+    measured = led.load("faults")
+    faults = [f for f in measured if not f.get("settled") and st.current_fault(f)]
     hunts = [h for h in Hunt(cfg).ranked() if h[0] == 0]
     if hunts:
         n, _, u, angle, _ = hunts[0]
@@ -126,8 +131,11 @@ def tasks(cfg, limit=8, st=None):
             "Write the check that would decide, from the clause, and run the regression." if y.get("req") else
             "Decide it with a run, a claim or a question.",
             'Then: argos hunt close %s %d --why "..."' % (h["id"], i))
-    if st.trained != "yes" and not new and not missing:
+    if not new and not missing and (st.trained != "yes" or any(not st.current_fault(f) and not f.get("sealed") for f in measured)):
         add("script", "Measure again how well mistakes are noticed: the figures come from an earlier version", "argos train")
+    sealed = [f for f in measured if f.get("sealed")]
+    if not new and not missing and (sealed_count(cfg) > len(sealed) or any(not st.current_fault(f) for f in sealed)):
+        add("script", "Measure deliberate violations on this version", "argos sabotage run")
     vis = [f for f in faults if f["status"] == VISIBLE]
     if vis:
         add("oracle", "No check complains about %s that %s the pins" % (nb(len(vis), "injected mistake"), "changes" if len(vis) == 1 else "change"), "argos ask")
@@ -144,7 +152,7 @@ def tasks(cfg, limit=8, st=None):
     if c["missing"] + c["thin"]:
         add("script", "Look for the %d crossings in time that are missing, of %d" % (c["missing"] + c["thin"], c["possible"]), "argos cross go",
             "What stays out of reach goes to the agent 'stimulus'.")
-    broken = set(f.get("req") for f in led.load("faults") if f["status"] == DETECTED)
+    broken = set(f.get("req") for f in measured if f["status"] == DETECTED and st.current_fault(f))
     untested = [r for r in rq.all if r["id"] in code and r["id"] not in broken]
     if untested:
         add("saboteur", "Break %s on purpose, nobody has seen a violation yet: %s" % (nb(len(untested), "requirement"), some([r["id"] for r in untested])),

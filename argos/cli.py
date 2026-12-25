@@ -17,6 +17,7 @@ from .ledger import Ledger, today
 HELP = """Argos: agents look for bugs, scripts keep the evidence, humans decide.
 
   next                       what to do now, and which agent should do it
+  auto [--plan]              lead runs routine steps up to the next handoff. --plan previews the queue
   status                     can it be signed, what is left and for whom, what was proven
   why <REQ>                  the evidence for one requirement, step by step
   report [--require-ready]   write HTML, Markdown, JUnit and JSON. With the flag, exit 1 unless ready for signature
@@ -75,7 +76,7 @@ Installation
   config [<section>.<key> "<value>"]     what is left to check in argos.cfg, or change one line
   config sim xcelium|verilator, config farm lsf|local      all the lines of a simulator, or of a farm, at once
   doctor                     checks the installation, including that a failure is seen as a failure
-  guard                      what an agent must not have changed, and checks that were weakened
+  guard [--agent [lead|guide]]  check the project and optionally verify the named agent's hook
 """
 
 
@@ -107,6 +108,14 @@ def c_next(cfg, a):
             say("      " + l)
     if len(ts) > a.count:
         say("(%d more)" % (len(ts) - a.count))
+
+
+def c_auto(cfg, a):
+    from .auto import advance
+    result = advance(cfg, a.plan)
+    say(json.dumps(result, ensure_ascii=False))
+    if result["status"] in ("blocked", "stalled"):
+        sys.exit(1)
 
 
 def c_status(cfg, a):
@@ -527,8 +536,10 @@ def c_train(cfg, a, only=None):
     from .state import State
     rows, s, lost, skipped = Campaign(cfg, a.quiet).train(a.sample, only)
     st = State(cfg)
+    if any(r["stamp"] != st.stamp for r in rows):
+        raise Stop("inputs changed during training: run argos train again")
     if not only:
-        st.trained = "yes"
+        st.trained = "yes" if rows and all(r["status"] != "noresult" for r in rows) else None
         st.save()
     c = s["counts"]
     say("%d of %d injected faults detected (%s)" % (s["detected"], s["counted"], pct(s["detected"], s["counted"])),
@@ -549,6 +560,8 @@ def c_train(cfg, a, only=None):
     if skipped:
         say("  no fault was made in %d construct(s), not read or left alone, for example %s line %d: %s" % (
             len(skipped), os.path.relpath(skipped[0][0], cfg.root), skipped[0][1], skipped[0][2]))
+    if not rows or any(r["status"] == "noresult" for r in rows):
+        raise Stop("incomplete fault measurements: check the simulator logs and run argos train again")
     return rows
 
 
@@ -664,19 +677,25 @@ def c_challenge(cfg, a):
     from .state import State
     pool = State(cfg).pool()[:cfg.num("faults", "runs", 200)]
     sim.build_or_stop("challenge", use)
+    if not pool:
+        raise Stop("challenge needs at least one simulation")
     base, seen, diff = os.path.join(cfg.work, "challenge"), [], []
+    missing = 0
     n = 0
     while n < len(pool) and not seen:                            # a few runs of each test, then the others
         part = pool[n:n + max(16, n)]
         got = sim.run("challenge", [(os.path.join(base, Campaign.name(r)),) + r[:3] for r in part], "challenge")
         seen = [(r, x) for r, x in zip(part, got) if x.status in ("fail", "hang")]
-        diff += [r for r, x in zip(part, got) if x.status == "pass" and x.pins != r[3]]
+        missing += len(part) - len(got) + sum(x.status == "none" or x.status == "pass" and not x.pins for x in got)
+        diff += [r for r, x in zip(part, got) if x.status == "pass" and x.pins and x.pins != r[3]]
         n += len(part)
     if seen:
         r, x = seen[0]
         say("SEEN in %d of %d runs. First: %s seed %d" % (len(seen), n, r[0], r[1]), "  %s: %s" % (x.id, x.msg),
             "  log %s" % os.path.join(x.dir, "run.log"))
         return
+    if missing:
+        raise Stop("challenge incomplete: %d run(s) without a verdict or pin data" % missing)
     if diff:
         say("NOT SEEN, and the pins changed in %d of %d runs, for example %s seed %d. This is a hole in the checks." % (
             len(diff), n, diff[0][0], diff[0][1]))
@@ -770,9 +789,10 @@ def c_fixed(cfg, a):
 
 def c_guard(cfg, a):
     from .guard import guard
-    from .wall import last_seen
+    from .wall import consume_guard, last_seen
+    active = consume_guard(cfg, a.agent) if a.agent else None
     bad, age = guard(cfg), last_seen(cfg)
-    if age is None or age > 300:                                 # an agent that types this has just been seen by the wall
+    if active is False or active is None and (age is None or not 0 <= age <= 300):
         text = ("the wall between the agents is not active: it did not see this command. Claude Code: accept the trust dialog "
                 "of this folder, and do not use 'claude -p'. Copilot: trust the folder and enable chat.useHooks in VS Code. "
                 "On older versions, also enable chat.useCustomAgentHooks if available")
@@ -918,6 +938,7 @@ def main(argv=None):
     why, by, req = A("--why"), A("--by"), A("--req")
     n = A("--count", type=int, default=0)
     cmd("next", c_next, A("--count", type=int, default=5), A("--role"))
+    cmd("auto", c_auto, A("--plan", action="store_true"))
     cmd("status", c_status)
     cmd("spec", c_spec, what, rest, A("--as", dest="as_"))
     cmd("req", c_req, what, rest, why, by, n)
@@ -949,7 +970,7 @@ def main(argv=None):
     cmd("fixed", c_fixed, A("id"), by)
     cmd("approve", c_approve, A("gate", nargs="?"), A("items", nargs="*"), by)
     cmd("reject", c_approve, A("gate"), A("items", nargs="+"), why, by)
-    cmd("guard", c_guard, A("--agent", action="store_true"))
+    cmd("guard", c_guard, A("--agent", nargs="?", const="lead", choices=("lead", "guide")))
     cmd("card", c_card, A("item", nargs="?"))
     cmd("heard", c_heard, A("mark"))
     cmd("decide", c_decide, A("item", nargs="?"))

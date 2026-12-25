@@ -818,6 +818,7 @@ class Recovery(Tmp):
                     'echo "C REQ-001|CHK|3|0" > evidence.txt\necho "N 10" >> evidence.txt\necho END >> evidence.txt\n')
         text = open(c.path).read().replace("run=true", "run=sh %s {seed} {args}" % script)
         open(c.path, "w").write(text)
+        c = Config(c.path)                                      # the run command is part of the evidence version
         st = State(c)
         for extra in ("+MODE=1", "+MODE=2", timing.Aims.arg("A123")):
             st.add("t1", 7, sim.Run(self.d), extra)

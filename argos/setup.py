@@ -15,11 +15,22 @@ COPILOT = {"read": "read", "search": "search", "edit": "edit", "execute": "execu
 PERSON = ("argos-results", "argos-decide", "argos-bug", "argos-help")              # the skills of the guide
 START = "argos-start"                                            # only in the plugin: it brings Argos in a project
 
+VERIFY = """---
+name: argos-verify
+description: Start or resume verification of this block with Argos
+agent: lead
+---
+Run the Argos verification workflow from the current project state. Continue independent
+work while decisions are pending. Leave approvals and sign-off to me. Summarize the
+result, pending decisions and any blocker, with the HTML report path when available.
+"""
+
 FACTS = """# Argos
 
 Facts that you cannot guess. For everything else, look in the files.
 
 - `python3 -m argos next` says what to do and which agent does it. `python3 -m argos help` lists the commands.
+- For a verification request, choose `lead`. Only lead runs `python3 -m argos auto`. People decide and sign.
 - The specification decides what is right. The RTL never does. If the specification is silent: `python3 -m argos question add`.
 - Simulations go through argos, which handles the simulator, LSF or this machine, and the verdict. Never call xrun, verilator, imc, jg or bsub yourself.
 - `argos_data/` is the memory of the project. Only argos writes in it.
@@ -131,6 +142,9 @@ def copilot_agent(h, body, where=""):
            "tools: [%s]" % ", ".join("'%s'" % COPILOT[t] for t in h["tools"].split())]
     if h["name"] not in ("lead", "guide"):                       # the lead calls the others: the person sees two names, not nine
         out.append("user-invocable: false")
+    if h["name"] == "lead":
+        from .auto import SPECIALISTS
+        out.append("agents: [%s]" % ", ".join(SPECIALISTS))
     if h["name"] in ("second-reader", "skeptic", "hunter"):
         out += ["# Give this agent another model than the reader and the oracle, from another vendor if you can:",
                 "# model: ['<name in your model picker>']"]
@@ -245,6 +259,7 @@ def setup(tool, force=False, root=".", guide=False):
         with open(ignore, "a") as f:
             f.write("__pycache__/\nwork/\n")
     if tool == "copilot":
+        say(write(os.path.join(root, ".github", "prompts", "argos-verify.prompt.md"), VERIFY, force))
         vs = os.path.join(root, ".vscode", "settings.json")
         want = '{\n  "chat.useHooks": true,\n  "chat.useCustomizationsInParentRepositories": true\n}\n'
         if not os.path.exists(vs):
@@ -268,11 +283,11 @@ def setup(tool, force=False, root=".", guide=False):
     if tool == "copilot":
         say("Trust this folder when Copilot asks: in a folder that is not trusted, hooks are silently ignored.",
             "If your version of VS Code also offers chat.useCustomAgentHooks, enable it.",
-            "Choose 'lead' in the chat for verification. The lead calls the seven subagents.")
+            "In VS Code, type /argos-verify or choose 'lead' and ask it to verify this block.")
         if not guide and not os.environ.get("ARGOS_PLUGIN"):
             say("For help and for your decisions in the chat, install the plugin: python3 -m argos plugin",
                 "If plugins are not allowed: python3 -m argos setup --for copilot --guide")
     else:
         say("Run 'claude' once here and accept the trust dialog: hooks do not run in a folder that is not trusted, nor",
             "with 'claude -p'. Then:  claude --agent lead")
-    say("'python3 -m argos guard' tells whether the wall is active.")
+    say("Lead checks its hook automatically. Preview the work with 'python3 -m argos auto --plan'.")

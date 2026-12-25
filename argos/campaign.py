@@ -206,6 +206,8 @@ class Campaign(object):
 
     # -- training
     def train(self, sample=None, only=None):
+        from .state import State
+        stamp = State(self.cfg).stamp
         faults, skipped = self.pool()
         known = dict((r["key"], r) for r in self.led.load("faults"))
         sample = sample or self.cfg.num("faults", "sample", 300)
@@ -218,8 +220,13 @@ class Campaign(object):
             chosen = [here[k] for k in known if k in here]
             chosen += self.draw([f for f in faults if f.key not in known], max(0, sample - len(chosen)), len(known) + 1)
         rows, dropped, runs = self.measure(chosen, "")
+        if State(self.cfg).stamp != stamp:
+            raise Stop("inputs changed during training: run argos train again")
+        for fault in dropped:
+            known.pop(fault.key, None)
         lost = []
         for r in rows:
+            r["stamp"] = stamp
             old = known.get(r["key"], {})
             for k in ("settled", "reason", "settled_by"):
                 if k in old:
@@ -231,7 +238,7 @@ class Campaign(object):
                 for k in ("settled", "reason", "settled_by"):
                     r.pop(k, None)
             known[r["key"]] = r
-        self.led.save("faults", [r for k, r in sorted(known.items()) if k in here])
+        self.led.save("faults", [r for k, r in sorted(known.items()) if k in here or r.get("sealed")])
         s = summary([r for r in known.values() if r["key"] in here])
         s.update({"what": "training", "date": today(), "pool": len(faults), "dropped": len(dropped), "runs": runs,
                   "unread": len(skipped), "time": int(time.time()), "silent": self.silent})
@@ -245,6 +252,10 @@ class Campaign(object):
         from .state import State
         if n <= 0:
             raise Stop("exam -n needs a positive number of faults")
+        from .spec import Spec
+        spec = Spec(self.cfg)
+        if spec.docs and spec.outdated():
+            raise Stop("the imported specification is out of date: argos spec import")
         approvals = Approvals(self.cfg)
         left = [g for g in GATES if approvals.open(g)]
         if left:
@@ -252,7 +263,10 @@ class Campaign(object):
         if any(q["status"] == "open" for q in self.led.load("questions")):
             raise Stop("a person must answer the open questions first: argos decide questions")
         state = State(self.cfg)
-        if state.count()["none"]:
+        counts = state.count()
+        if counts["fail"] or counts["hang"]:
+            raise Stop("resolve failures and timeouts before the exam: argos triage")
+        if counts["none"]:
             raise Stop("simulations without a verdict must be retried first: argos retry")
         faults, _ = self.pool()
         known = dict((r["key"], r) for r in self.led.load("faults"))
@@ -261,6 +275,8 @@ class Campaign(object):
             raise Stop("only %d unseen fault(s) left in this RTL: too few for an exam" % len(fresh))
         chosen = self.draw(fresh, n, "%s%s" % (time.time(), os.getpid()))
         rows, dropped, runs = self.measure(chosen, "exam_")
+        if State(self.cfg).stamp != state.stamp:
+            raise Stop("inputs changed during the exam: no exam recorded")
         good = [r for r in rows if r["status"] == DETECTED]
         ok = [r for r in rows if r["status"] != "noresult"]
         exam = {"id": self.led.next_id("exams", "EXAM"), "date": today(), "stamp": state.stamp,
@@ -269,12 +285,15 @@ class Campaign(object):
                 "temporal": [len([r for r in good if r["kind"] in TEMPORAL]), len([r for r in ok if r["kind"] in TEMPORAL])],
                 "missed": [r["key"] for r in ok if r["status"] != DETECTED], "time": int(time.time())}
         for r in rows:
-            if ok:
+            r["stamp"] = state.stamp
+            if ok and len(ok) == len(rows):
                 r["exam"] = exam["id"]
             known[r["key"]] = r
         self.led.save("faults", [r for _, r in sorted(known.items())])
         if not ok:
             raise Stop("no fault produced a verdict, no exam recorded")
+        if len(ok) != len(rows):
+            raise Stop("some faults produced no verdict, no exam recorded")
         self.led.add("exams", exam)
         return exam, rows
 

@@ -146,12 +146,14 @@ class Config(object):
             return p if os.path.isabs(p) else os.path.normpath(os.path.join(base, p))
         while i < len(words):
             w = words[i]
+            if w in ("-f", "-F", "-incdir", "-y", "-v") and i + 1 == len(words):
+                raise Stop("%s: missing path after %s" % (path, w))
             if w in ("-f", "-F"):
                 i += 1
                 sub = full(words[i])
                 self._read_list(sub, os.path.dirname(sub) if w == "-F" else base, out, depth + 1)
             elif w.startswith("+incdir+"):
-                out.append(("opt", "".join("+incdir+" + full(d) for d in w[8:].split("+") if d)))
+                out.append(("opt", "+incdir+" + "+".join(full(d) for d in w[8:].split("+") if d)))
             elif w in ("-incdir", "-y", "-v"):
                 i += 1
                 out.append(("opt", "%s %s" % (w, full(words[i]))))

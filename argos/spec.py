@@ -433,6 +433,29 @@ class Spec(object):
                     d = json.load(open(os.path.join(self.dir, f)))
                     self.docs[d["doc"]] = d
 
+    def sources(self):
+        return sorted(set(self.cfg.spec_files()) | {os.path.normpath(os.path.join(self.cfg.root, d["source"]))
+                                                    for d in self.docs.values()})
+
+    def outdated(self):
+        """Local edits need a new import even when the Git or SVN revision is unchanged."""
+        imported = {os.path.normpath(os.path.join(self.cfg.root, d["source"])): d for d in self.docs.values()}
+        changed = []
+        for path in self.sources():
+            doc = imported.get(path, {})
+            try:
+                with open(path, "rb") as f:
+                    data = f.read()
+                if "sha256" in doc:
+                    current = hashlib.sha256(data).hexdigest() == doc["sha256"]
+                else:                                           # older imports sometimes recorded a content hash
+                    current = doc.get("revision") == "sha1 " + hashlib.sha1(data).hexdigest()[:10]
+            except OSError:
+                current = False
+            if not current:
+                changed.append(os.path.relpath(path, self.cfg.root))
+        return changed
+
     def load(self, path, name=None):
         """Imports a document. Returns (document, clauses that changed since the last import, clauses that are gone).
         A clause that only got another number is not a change: self.moved maps its old number to the new one."""
@@ -442,6 +465,8 @@ class Spec(object):
         if ext not in READ:
             raise Stop("cannot read %s. Known: %s" % (path, " ".join(sorted(READ))))
         given, name = name, name or os.path.splitext(os.path.basename(path))[0]
+        with open(path, "rb") as f:
+            checksum = hashlib.sha256(f.read()).hexdigest()
         clauses = READ[ext](path, os.path.join(self.dir, "img"))
         if name not in self.docs and not given:                  # my_ip_v2.docx after my_ip_v1.docx?
             text = set(norm(u["text"]) for c in clauses for u in c["units"])
@@ -467,7 +492,7 @@ class Spec(object):
             with open(os.path.join(keep, name + ".json"), "w") as f:
                 json.dump(dict(self.docs[name], moved=self.moved), f, indent=1, ensure_ascii=False)
         d = {"doc": name, "source": os.path.relpath(path, self.cfg.root), "clauses": clauses,
-             "revision": self._revision(path)}
+             "revision": self._revision(path), "sha256": checksum}
         os.makedirs(self.dir, exist_ok=True)
         with open(os.path.join(self.dir, name + ".json"), "w") as f:
             json.dump(d, f, indent=1, ensure_ascii=False)

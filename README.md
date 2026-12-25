@@ -144,12 +144,14 @@ Also useful: `python3 -m argos why REQ-012` for one requirement, `python3 -m arg
 
 Read `verdict` and `ready` in the current build's `result.json`. An open bug or unexplained failure gives `blocked`. Missing evidence or a simulation without a verdict gives `incomplete` when nothing else blocks signature. The original summary fields are still available.
 
-- `stamp` identifies the design and test bench. `counts` separates `pass`, `fail`, `hang` and `none`.
+- `stamp` identifies the simulation inputs, including the specification sources, design, test bench, file list options and run command. `counts` separates `pass`, `fail`, `hang` and `none`.
 - `open_bugs` includes the affected requirement and whether a temporary fix masks the bug. Each open bug also fails a JUnit case.
 - `problems` contains each simulation that did not pass. Use its `report` path relative to the archived folder, or run its `replay` command from the project. Run numbers belong to that single report. To see all problems, open `index.html#tests?status=problem`.
 - A lost job or an incomplete simulation counts as a JUnit error. Run `python3 -m argos retry` to replay every simulation without a verdict on this version, with the original test, seed and arguments. The first verdict replaces the missing result. Generate the report again.
 
-`retry` leaves completed simulations and regression history alone. It exits with code 1 if any retried simulation fails, times out or still has no verdict. It exits with code 0 when all retries pass or there is nothing to retry. Check `argos triage` for earlier failures. If an older project lacks a crossing target file, restore it in `argos_data/aims/` before retrying.
+`regress` saves the test list before dispatch and checkpoints completed batches. After an interruption, `argos retry` repeats the unfinished batch and the remaining runs. It leaves saved verdicts and regression history alone. It exits with code 1 if any retried simulation fails, times out or still has no verdict. It exits with code 0 when all retries pass or there is nothing to retry. Check `argos triage` for earlier failures. If an older project lacks a crossing target file, restore it in `argos_data/aims/` before retrying.
+
+A failed check or a nonzero UVM error count overrides a clean summary. A failure on a repeated seed still blocks signature. Argos accepts a temporary fix only after the reproducing test passes. A failed or interrupted replay restores the previous fix.
 
 ## The Copilot plugin
 
@@ -186,7 +188,7 @@ python3 -m argos spec import
 ```
 
 - **Claude Code**: run `claude` once in this folder and accept the trust dialog, then `claude --agent lead`, or `--agent guide`.
-- **VS Code with Copilot** — Open the folder containing `.github/agents` and `argos.cfg`. Review the hooks before trusting the folder. Choose `lead` or `guide` in Copilot Chat. The lead calls the seven subagents. Ask the agent to run `python3 -m argos guard --agent` before starting verification. If the hook is inactive, check Workspace Trust and `chat.useHooks`, then open a new chat. Older VS Code versions may also offer `chat.useCustomAgentHooks`. Enable it if present. `setup` leaves existing VS Code settings and tasks untouched.
+- **VS Code with Copilot** — Open the folder containing `.github/agents` and `argos.cfg`. Review the hooks before trusting the folder. Choose `lead` or `guide` in Copilot Chat. The lead calls the seven subagents. Ask `lead` to run `python3 -m argos guard --agent` before starting verification. For `guide` use `python3 -m argos guard --agent guide`. If the hook is inactive, check Workspace Trust and `chat.useHooks`, then open a new chat. Older VS Code versions may also offer `chat.useCustomAgentHooks`. Enable it if present. `setup` leaves existing VS Code settings and tasks untouched.
 - **Copilot CLI**: run `copilot --agent lead` once and trust the folder.
 
 To look at the demo first, without a simulator:
@@ -198,7 +200,17 @@ python3 -m argos setup --for copilot --guide       # or: --for claude
 
 Open the folder `demo` in the editor, trust it, choose the agent `guide` and ask: "What waits for me?" To run its simulations with Verilator: `export UVM_HOME=<folder of uvm-verilator>`, then `python3 -m argos doctor`, `regress`, `train`. With Xcelium, add `-c argos_xcelium.cfg` after `argos`.
 
-The wall between the agents is a hook. In a folder that is not trusted, or with `claude -p`, hooks do not run, and nothing on the screen says so: the agents can then read the RTL. `python3 -m argos guard` says whether the wall is active.
+The wall between the agents is a hook. In a folder that is not trusted, or with `claude -p`, hooks may be disabled. Run `guard --agent` as a standalone command from the agent. The pre-hook leaves a single-use receipt for that role and project, valid for 60 seconds. Argos checks the session ID when the terminal supplies it. Without a session ID, two concurrent chats using the same role and project cannot be distinguished. Plain `guard` checks the project and reports recent hook activity.
+
+## Automatic verification with Copilot
+
+In VS Code, type `/argos-verify` in Copilot Chat or choose `lead` and ask it to verify the block. After an interruption or a decision, use the same shortcut or tell `lead` to continue. It rebuilds the plan from the current project. To preview the queue without running simulations or calling an agent, use `python3 -m argos auto --plan` in a terminal.
+
+Only `lead` can start `python3 -m argos auto` through its hook. Review your simulator and compute settings first. Verification can run the configured builds and submit jobs to LSF. Each call checks the project before each step, runs up to four routine commands, and returns at most one specialist assignment. Copilot invokes the specialist. The engine keeps logs under `auto/` in the work directory. For longer runs, `lead` can use `bg auto` and `wait`.
+
+The engine retries lost simulations once per batch and pauses if the same assignment comes up a third time. The instructions tell `lead` to stop after 12 calls per request. You can decide with `guide` while independent work continues. Configuration questions, approvals and sign-off stay with you.
+
+For an existing project, update its `argos/` folder and run `python3 -m argos setup --for copilot --guide`. Setup keeps files that differ, including older agents. Review those files before using `--force` to replace them.
 
 ## Your decisions in the chat
 
@@ -210,7 +222,7 @@ The agent does not report your answer. A hook keeps the question that was on you
 
 | Agent | Work | Closed to it |
 |---|---|---|
-| lead | asks `argos next` and hands the tasks out | |
+| lead | runs `argos auto` and delegates one assignment at a time | |
 | reader | specification to requirements | RTL |
 | second-reader | the same examples, with another model | RTL, environment, first answers |
 | oracle | model, checks, events to cross | RTL |
@@ -247,7 +259,7 @@ You can also decide in the chat, or with `argos decide`, see above. These comman
 
 The bugs to fix and the signature stay with people too.
 
-The evidence belongs to one version: the content of the design and of the test bench, wherever the checkout is. The results of Jenkins are good in your workspace if the files are the same and `work` is shared.
+The evidence belongs to one version. After upgrading from the older fingerprint format, run `argos spec import` if asked, then `argos regress` and `argos train`. Use `argos sabotage run` to measure sealed violations again. Earlier evidence files remain on disk. A changed or missing specification source blocks signature until the imported text is current. For a manually named document use `argos spec import <file> --as <document>`.
 
 Give `second-reader`, `skeptic` and `hunter` another model than the others when you can. Two runs of the same model tend to make the same mistake.
 
@@ -288,7 +300,7 @@ Tested on the demo in VS Code 1.151.1 with GitHub Copilot Chat 0.79.0. After tru
 - Xcelium, IMC, Jasper and a real LSF. The commands come from the documentation. LSF was tested with an imitation, killed jobs included.
 - The agents as separate sessions with a real model. One model played the roles while the kit was written.
 - A complete Copilot Chat session with a live model in VS Code. The Python tests use simulated tool responses for the decision cards.
-- `exam`, `sabotage`, `challenge`, `answer` and `fixed`. They are written and passed a static check. Expect to correct details there.
+- An end-to-end HDL simulation of `exam`, `sabotage`, `challenge`, `answer` and `fixed`. The Python tests exercise these commands with controlled simulator output or temporary ledgers.
 
 Known holes of the demo environment: it never writes IRQ_STAT with only the second strobe set, and the event 0000 is left to chance. A saboteur should find both.
 

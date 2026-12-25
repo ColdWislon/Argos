@@ -17,6 +17,7 @@ class Case(object):
         self.cfg, self.led, self.rq, self.st, self.cr = cfg, Ledger(cfg), Requirements(cfg), State(cfg), Crossings(cfg)
         self.code = implemented(cfg)
         self.faults = self.led.load("faults")
+        self.trained = self.st.trained == "yes" and all(self.st.current_fault(f) for f in self.faults)
         self.bugs, self.questions = self.led.load("bugs"), self.led.load("questions")
         self.stale = set(r["id"] for r in self.rq.stale())
         self.table = self.cr.table(self.st.ev) if self.cr.events else {}
@@ -41,8 +42,8 @@ class Case(object):
         cross = count(self.crossings_of(r)) if r.get("events") else None
         own = self.crossings_of(r) if r.get("events") else {}
         near = len([1 for c, k in ev.req_cell.get(i, {}).items() if k and own.get(c, "impossible") != "impossible"])
-        caught = [f for f in self.faults if f["status"] == DETECTED and (f.get("req") == i)]
-        viol = [f for f in self.faults if f.get("kind") == "violation" and f.get("req") == i]
+        caught = [f for f in self.faults if f["status"] == DETECTED and f.get("req") == i and self.st.current_fault(f)]
+        viol = [f for f in self.faults if f.get("kind") == "violation" and f.get("req") == i and self.st.current_fault(f)]
         bugs = [b for b in self.bugs if b["req"] == i]
         qs = [q for q in self.questions if q["status"] == "open" and q.get("req") == i]
         if i in self.stale:

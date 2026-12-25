@@ -61,15 +61,21 @@ class Sabotage(object):
                 raise Stop("write the change with `ON, so that it can be switched off")
             r["file"] = hit[0]
             self.edit(open(rtl[hit[0]]).read(), r["edits"], "1'b0")
+        if not rows or not self.cfg.tests():
+            raise Stop("sabotage needs at least one violation and one configured test")
         errs = self.build(rows, "sab_check")
         if errs:
             raise Stop("this does not compile:\n  " + "\n  ".join(errs))
         test = sorted(self.cfg.tests())[0]
         d = os.path.join(self.cfg.work, "sealed", "check")
         a = self.camp.sim.run("plain", [(d + ".a%d" % s, test, s, "") for s in (1, 2, 3)], "check")
-        b = self.camp.sim.run("sab_check", [(d + ".b%d" % s, test, s, "") for s in (1, 2, 3)], "check")
-        if any(x.pins != y.pins for x, y in zip(a, b)):
-            raise Stop("the design behaves differently while the violation is off: check where `ON stands")
+        for i, _ in enumerate(self.groups(rows)):
+            name = "sab_check" + (str(i) if i else "")
+            b = self.camp.sim.run(name, [(d + ".b%d" % s, test, s, "") for s in (1, 2, 3)], "check")
+            if len(a) != 3 or len(b) != 3 or any(x.status != "pass" or not x.pins for x in a + b):
+                raise Stop("the design and each copy must pass with recorded pins before sealing a violation")
+            if any(x.pins != y.pins for x, y in zip(a, b)):
+                raise Stop("the design behaves differently while the violation is off: check where `ON stands")
         os.makedirs(self.dir, exist_ok=True)
         n = max([int(f[1:4]) for f in os.listdir(self.dir) if f[1:4].isdigit()] or [0])
         for r in rows:
@@ -124,8 +130,9 @@ class Sabotage(object):
         for i, g in enumerate(self.groups(rows)):
             n = name if i == 0 else "%s%d" % (name, i)
             err = self.camp.sim.build([("plain", None), (n, self.write(g, n))])
-            if err[n]:
-                return [l for l in err[n].splitlines() if "rror" in l or "*E" in l or "*F" in l][:8]
+            for build, error in err.items():
+                if error is not None:
+                    return [l for l in error.splitlines() if "rror" in l or "*E" in l or "*F" in l][:8] or [build + " build failed"]
         return None
 
     def measure(self, only=None):
@@ -142,7 +149,10 @@ class Sabotage(object):
                 say("  %s no longer applies to this RTL" % r["key"])
         groups = self.groups(live)
         from .state import State
-        pool = State(self.cfg).pool()[:self.cfg.num("faults", "runs", 200)]
+        state = State(self.cfg)
+        pool = state.pool()[:self.cfg.num("faults", "runs", 200)]
+        if not pool:
+            raise Stop("sabotage needs at least one simulation")
         result = {}
         for i, g in enumerate(groups):
             name = "sabotage%d" % i
@@ -151,7 +161,7 @@ class Sabotage(object):
                 raise Stop("the violations do not compile any more, see %s/build/%s/build.log" % (self.cfg.work, name))
             t0 = time.time()                                     # everything off: same pins as the design, and the usual length
             x = self.camp.sim.run(name, [(os.path.join(self.cfg.work, "sealed", "off"),) + pool[0][:3]], "violations off")[0]
-            if x.status != "none" and x.pins != pool[0][3]:
+            if x.status != "pass" or not x.pins or x.pins != pool[0][3]:
                 raise Stop("%s seed %s: the design behaves differently while the violations are off" % pool[0][:2])
             usual = max(0.2, time.time() - t0)
             left = dict((r["key"], list(pool)) for r in g)
@@ -180,10 +190,12 @@ class Sabotage(object):
                 left = dict((k, v) for k, v in left.items() if v and result.get(k, {}).get("status") != DETECTED)
                 if not left:
                     break
+        if State(self.cfg).stamp != state.stamp:
+            raise Stop("inputs changed during the measurement: run argos sabotage run again")
         known = dict((r["key"], r) for r in self.led.load("faults"))
         out = []
         for r in live:
-            row = {"key": r["key"], "kind": "violation", "req": r["req"], "file": os.path.relpath(r["file"], self.cfg.root),
+            row = {"key": r["key"], "kind": "violation", "stamp": state.stamp, "req": r["req"], "file": os.path.relpath(r["file"], self.cfg.root),
                    "module": "", "unit": "", "line": 0, "old": "", "new": "", "runs": len(pool), "date": today(), "sealed": True}
             row.update(result.get(r["key"], {"status": "noresult"}))
             old = known.get(r["key"], {})

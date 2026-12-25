@@ -66,35 +66,53 @@ class Bugs(object):
         d = os.path.join(self.cfg.ledger, "fixes")
         os.makedirs(d, exist_ok=True)
         path = os.path.join(d, ident + ".json")
+        if not edits:
+            raise Stop("a temporary fix needs at least one edit")
         for e in edits:
             if not all(e.get(k) for k in ("file", "old", "new")):
                 raise Stop('each edit needs "file", "old" and "new"')
-        with open(path, "w") as f:
-            json.dump({"bug": ident, "edits": edits}, f, indent=1)
+        kept = self._read_fix(path)
         try:
+            self._write_fix(path, json.dumps({"bug": ident, "edits": edits}, indent=1).encode())
             r = self.replay(b["test"], b["seed"], b.get("extra", ""), 1, ".fix")[0]
-            if r.status != "pass" and r.sig == b["sig"]:
-                raise Stop("REFUSED: the test still fails in the same way with this fix")
-        except SystemExit:
-            os.remove(path)
+            if r.status != "pass":
+                raise Stop("REFUSED: the test must pass with the temporary fix (%s: %s)" % (r.status, r.why or r.msg or r.sig))
+            b["log"].append([today(), "temporary fix in place, the hunt goes on behind it"])
+            self.led.update("bugs", ident, masked=True, log=b["log"], fix=edits)
+        except BaseException:                                   # also Stop and Ctrl-C
+            self._write_fix(path, kept)
             raise
-        b["log"].append([today(), "temporary fix in place, the hunt goes on behind it"])
-        self.led.update("bugs", ident, masked=True, log=b["log"], fix=edits)
         return r
+
+    @staticmethod
+    def _read_fix(path):
+        if os.path.exists(path):
+            with open(path, "rb") as f:
+                return f.read()
+
+    @staticmethod
+    def _write_fix(path, data):
+        if data is None:
+            if os.path.exists(path):
+                os.remove(path)
+            return
+        with open(path + ".tmp", "wb") as f:
+            f.write(data)
+        os.replace(path + ".tmp", path)
 
     def fixed(self, ident, who):
         """The designer has corrected the RTL: checked without the temporary fix."""
         b = self.led.find("bugs", ident)
         path = os.path.join(self.cfg.ledger, "fixes", ident + ".json")
-        kept = open(path).read() if os.path.exists(path) else None
-        if kept:
-            os.remove(path)
-        r = self.replay(b["test"], b["seed"], b.get("extra", ""), 1, ".fixed")[0]
-        if r.status != "pass":
-            if kept:
-                with open(path, "w") as f:
-                    f.write(kept)
-            show(r, b["test"], b["seed"])
-            raise Stop("REFUSED: %s seed %s still does not pass on the RTL of the designer" % (b["test"], b["seed"]))
-        b["log"].append([today(), "fixed in the RTL, checked by %s" % who])
-        return self.led.update("bugs", ident, status="fixed", masked=False, log=b["log"], closed=today())
+        kept = self._read_fix(path)
+        try:
+            self._write_fix(path, None)
+            r = self.replay(b["test"], b["seed"], b.get("extra", ""), 1, ".fixed")[0]
+            if r.status != "pass":
+                show(r, b["test"], b["seed"])
+                raise Stop("REFUSED: %s seed %s still does not pass on the RTL of the designer" % (b["test"], b["seed"]))
+            b["log"].append([today(), "fixed in the RTL, checked by %s" % who])
+            return self.led.update("bugs", ident, status="fixed", masked=False, log=b["log"], closed=today())
+        except BaseException:
+            self._write_fix(path, kept)
+            raise

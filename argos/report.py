@@ -106,7 +106,7 @@ def collect(cfg):
         "runs": list(s.simulations()), "counts": s.runs, "cycles": ev.cycles, "checks": sum(j["n"] for j in s.judged),
         "strange": [{"sig": k, "msg": v[0], "runs": len(v[1]), "bug": v[2], "replay": "python3 -m " + st.replay(v[1][0])} for k, v in s.signatures.items()],
         "regressions": [x for x in past if x.get("what") == "regression"][-30:],
-        "kinds": kinds, "fault_text": KINDS, "faults": s.faults, "pool": len(pool), "trained": st.trained == "yes",
+        "kinds": kinds, "fault_text": KINDS, "faults": s.faults, "pool": len(pool), "trained": c.trained,
         "silent": ([x.get("silent") for x in past if x.get("what") == "training"] or [None])[-1],
         "unread": [[os.path.relpath(f, cfg.root), l] for f, l, _ in skipped],
         "settled": [dict((x, f.get(x)) for x in ("key", "file", "line", "kind", "old", "new", "settled", "reason", "settled_by"))

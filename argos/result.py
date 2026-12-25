@@ -159,12 +159,13 @@ class Result(object):
     def _proof(self):
         c, F, H, x = self.case, self.faults, self.hunts, self.cross
         gaps, total, aside = c.rq.gaps()
+        changed = c.rq.spec.outdated() if c.rq.spec.docs else []
         full = len([j for j in self.judged if j["state"] == "verified"])
         n = len([j for j in self.judged if j["n"] >= c.min_checks])
         real = [b for b in c.bugs if b["status"] != "rejected"]
         ex = self.exams[-1] if self.exams else None
         now = bool(ex and ex.get("stamp") == c.st.stamp)
-        old = bool(c.faults) and c.st.trained != "yes"
+        old = bool(c.faults) and not c.trained
 
         def row(ident, ask, short, a, b, said, limit, to, state=None, value=None):
             return {"id": ident, "ask": ask, "short": short, "have": a, "all": b, "said": said, "limit": limit, "to": to,
@@ -179,7 +180,7 @@ class Result(object):
             row("read", "Was the whole specification read?", "specification read", total - len(gaps), total,
                 "%s of text became %s. %d hold no requirement, each with a reason." % (times(total - len(gaps), "piece"), times(len(c.rq.all), "requirement"), aside),
                 "A script checks that every quote exists in the document. It cannot tell whether the sentence was understood: that is the job of the second reader, and yours.",
-                "spec"),
+                "spec", state="old" if changed else None, value="reimport " + ", ".join(changed) if changed else None),
             row("accepted", "Did a person accept it?", "accepted by a person", self.decisions - self.decide, self.decisions,
                 "%s: how the text was read, what was declared impossible or harmless, and the open questions." % times(self.decisions, "decision").capitalize(),
                 "Agents cannot take these decisions, and a mistake here stays invisible everywhere else.", "decide"),
@@ -194,7 +195,7 @@ class Result(object):
                 "Pairs are covered one by one. Three events together are only tried at random.", "timing"),
             row("noticed", "Would a mistake be noticed?", "injected mistakes noticed", F["detected"], F["counted"],
                 "Small mistakes were made on purpose in a copy of the design, one at a time. %s of %s made a test fail.%s" % (
-                    n_(F["detected"]), n_(F["counted"]), " This was measured on an earlier version." if old else ""),
+                    n_(F["detected"]), n_(F["counted"]), " Some measurements are incomplete or out of date." if old else ""),
                 "Injected mistakes are small and local. They cannot imitate a case that the designer forgot.", "detection",
                 state="old" if old and F["counted"] else None),
             row("attacked", "Did somebody look for bugs in the code?", "attacks made on the RTL", H["once"], H["cells"],
@@ -284,7 +285,7 @@ class Result(object):
         if x["possible"] and x["done"] == x["possible"]:
             out.append("all %s crossings of two events in time were seen" % n_(x["possible"]))
         if F["counted"]:
-            out.append("%s of %s mistakes made on purpose were noticed%s" % (n_(F["detected"]), n_(F["counted"]), "" if c.st.trained == "yes" else ", on an earlier version"))
+            out.append("%s of %s mistakes made on purpose were noticed%s" % (n_(F["detected"]), n_(F["counted"]), "" if c.trained else ", measurements incomplete or out of date"))
         return out
 
     # ---- the same thing, written for different readers

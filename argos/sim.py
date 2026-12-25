@@ -62,12 +62,12 @@ def read_evidence(path):
         return None
     widths = {"C": 4, "X": 2, "S": 2, "T": 2, "R": 3, "G": 3, "A": 2, "N": 1}
     ev = {k: [] for k in widths}
-    ev["N"] = 0
+    ev["N"] = None
     with open(path, errors="replace") as f:
         for line in f:
             line = line.rstrip()
             if line == "END":
-                return ev
+                return ev if ev["N"] is not None else None
             kind, _, value = line.partition(" ")
             if kind not in widths:
                 continue
@@ -80,6 +80,8 @@ def read_evidence(path):
             if kind in ("R", "X") and not re.fullmatch(r"[^=>:]+(?:=[^=>:]+|>[^=>:]+:[^=>:]+)", fields[-2]):
                 return None
             if kind == "N":
+                if ev["N"] is not None:
+                    return None
                 ev["N"] = int(value)
             else:
                 ev[kind].append(fields)
@@ -109,7 +111,9 @@ def verdict(d, code, need_evidence=True):
     if ev:
         r.cycles = ev["N"]
         for key in ev["C"]:
-            r.checks["|".join(key[:2])] = (int(key[2]), int(key[3]))
+            name = "|".join(key[:2])
+            count, bad = r.checks.get(name, (0, 0))
+            r.checks[name] = (count + int(key[2]), bad + int(key[3]))
     first = None
     for p in FAILURES:
         for m in p.finditer(text):
@@ -130,6 +134,18 @@ def verdict(d, code, need_evidence=True):
     if code != 0:
         r.status, r.id, r.msg = "fail", "EXIT_%d" % code, "the simulator stopped with code %d" % code
         r.sig = r.id
+        return r
+    for name, (_, bad) in r.checks.items():
+        if bad:
+            req, r.id = name.split("|", 1)
+            r.status, r.msg = "fail", "[%s] evidence records %d failed checks" % (req, bad)
+            r.sig = signature(r.id, r.msg)
+            return r
+    summary = re.search(r"^(UVM_FATAL|UVM_ERROR)\s*:\s*(0*[1-9]\d*)\s*$", text, re.M)
+    if summary:
+        r.status, r.id = "fail", summary.group(1)
+        r.msg = "UVM summary reports %s %s" % (summary.group(2), r.id)
+        r.sig = signature(r.id, r.msg)
         return r
     if not re.search(r"^UVM_FATAL *: *0\s*$", text, re.M) or not re.search(r"^UVM_ERROR *: *0\s*$", text, re.M):
         r.why = "no UVM summary: the test did not reach its end"
@@ -253,17 +269,27 @@ class Sim(object):
         with open(os.path.join(d, "files.f"), "w") as f:
             f.write("\n".join(lines) + "\n")
         stamp = digest([l for l in lines if os.path.exists(l)], self.cfg.root) + digest([os.path.join(d, "argos_pins.sv")], d)
-        stamp += hashlib.sha1((self.cfg.get("sim", "build") + self._includes()).encode()).hexdigest()[:8]
+        # A define or the order of include directories can change the binary
+        # even if every explicitly listed source is unchanged.
+        options = [(i, v.replace(self.cfg.root + os.sep, "{root}/").replace(HERE + os.sep, "{argos}/"))
+                   for i, (k, v) in enumerate(self.listing()) if k == "opt"]
+        build = [self.cfg.get("sim", "build"), self._includes(), options]
+        stamp += hashlib.sha256(json.dumps(build).encode()).hexdigest()[:16]
         return d, stamp
 
     def _includes(self):
         """Included files count too: a change in a .svh must rebuild."""
         paths = []
         for k, v in self.listing():
-            if k == "opt" and v.startswith("+incdir+"):
-                for d in v[8:].split("+"):
+            if k != "opt":
+                continue
+            if v.startswith("-v "):
+                paths.append(v[3:])
+            if v.startswith(("+incdir+", "-incdir ", "-y ")):
+                dirs = v[8:].split("+") if v.startswith("+incdir+") else [v.split(" ", 1)[1]]
+                for d in dirs:
                     if d and os.path.isdir(d):
-                        paths += [os.path.join(d, f) for f in sorted(os.listdir(d)) if f.endswith((".svh", ".vh", ".h", ".inc"))]
+                        paths += [os.path.join(d, f) for f in sorted(os.listdir(d)) if f.endswith((".svh", ".vh", ".h", ".inc", ".sv", ".v"))]
         return digest(paths, self.cfg.root)
 
     def build(self, wanted, quiet=False):

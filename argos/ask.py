@@ -128,6 +128,8 @@ class Ask(object):
         if not s:
             raise Stop("the secret of %s is lost (work was purged): ask again" % q)
         fault, right = s["fault"], choice == s["design"]
+        if choice == "both":
+            self.led.find("faults", fault)                       # leave the question open if the target has disappeared
         self.led.update("answers", q, status="answered", choice=choice, req=req, why=why, fault=fault,
                         outcome="both" if choice == "both" else "silent" if choice == "silent" else
                         "design is right" if right else "design is wrong")
