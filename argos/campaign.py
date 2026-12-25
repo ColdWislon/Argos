@@ -11,7 +11,7 @@ import time
 from .cfg import Stop
 from .faults import TEMPORAL, WEIGHT, Maker, edges
 from .ledger import Ledger, lower_bound, today
-from .sim import FIRST_ERROR, Sim, digest
+from .sim import FIRST_ERROR, Sim, digest, run_name
 from .svread import Reader
 
 DETECTED, VISIBLE, ABSORBED, UNEXERCISED = "detected", "visible", "absorbed", "unexercised"
@@ -100,8 +100,8 @@ class Campaign(object):
         seen = {}
         for r, x in zip(runs, got):
             if x.status == "none":
-                continue
-            if r[3] != x.pins:
+                raise Stop("screening %s seed %s gave no verdict: %s" % (r[0], r[1], x.why))
+            if x.status != "pass" or r[3] != x.pins:
                 raise Stop("%s seed %d: the copy does not behave like the design with every fault off. "
                            "This is a defect of the tool, please report it." % r[:2])
             for n in x.seen:
@@ -129,7 +129,7 @@ class Campaign(object):
 
     @staticmethod
     def name(r):
-        return "%s.%s%s" % (r[0], r[1], "." + digest([r[2]])[:4] if r[2] else "")
+        return run_name(*r[:3])
 
     def measure(self, chosen, tag):
         """Would the regression that has just passed have noticed each of these faults?  First with a few runs of each
@@ -149,8 +149,10 @@ class Campaign(object):
         result, kills, used, total = {}, {}, {}, 0
         for look, runs in enumerate((pool[:few], pool[few:max(few, self.cfg.num("faults", "runs", 200))])):
             left = set(f.num for f in chosen if result.get(f.num, {}).get("status") != DETECTED)
-            if not runs or not left:
+            if not left:
                 break
+            if not runs:
+                continue
             total += len(runs)
             seen = dict((n, l) for n, l in self.screening(tag, runs).items() if n in left)
             for f in chosen:
@@ -239,6 +241,19 @@ class Campaign(object):
 
     def exam(self, n):
         """Faults that were never shown to anyone. The result is a rate; the misses then join the training set."""
+        from .approve import GATES, Approvals
+        from .state import State
+        if n <= 0:
+            raise Stop("exam -n needs a positive number of faults")
+        approvals = Approvals(self.cfg)
+        left = [g for g in GATES if approvals.open(g)]
+        if left:
+            raise Stop("a person has not accepted everything yet (%s): argos approve" % ", ".join(left))
+        if any(q["status"] == "open" for q in self.led.load("questions")):
+            raise Stop("a person must answer the open questions first: argos decide questions")
+        state = State(self.cfg)
+        if state.count()["none"]:
+            raise Stop("simulations without a verdict must be retried first: argos retry")
         faults, _ = self.pool()
         known = dict((r["key"], r) for r in self.led.load("faults"))
         fresh = [f for f in faults if f.key not in known]
@@ -248,15 +263,19 @@ class Campaign(object):
         rows, dropped, runs = self.measure(chosen, "exam_")
         good = [r for r in rows if r["status"] == DETECTED]
         ok = [r for r in rows if r["status"] != "noresult"]
-        exam = {"id": self.led.next_id("exams", "EXAM"), "date": today(), "n": len(ok), "detected": len(good),
+        exam = {"id": self.led.next_id("exams", "EXAM"), "date": today(), "stamp": state.stamp,
+                "n": len(ok), "detected": len(good),
                 "at_least": round(lower_bound(len(good), len(ok)), 4), "runs": runs, "unseen_pool": len(fresh),
                 "temporal": [len([r for r in good if r["kind"] in TEMPORAL]), len([r for r in ok if r["kind"] in TEMPORAL])],
                 "missed": [r["key"] for r in ok if r["status"] != DETECTED], "time": int(time.time())}
-        self.led.add("exams", exam)
         for r in rows:
-            r["exam"] = exam["id"]
+            if ok:
+                r["exam"] = exam["id"]
             known[r["key"]] = r
         self.led.save("faults", [r for _, r in sorted(known.items())])
+        if not ok:
+            raise Stop("no fault produced a verdict, no exam recorded")
+        self.led.add("exams", exam)
         return exam, rows
 
 

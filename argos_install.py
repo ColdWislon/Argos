@@ -187,7 +187,7 @@ if __name__ == "__main__":
 #|| `index.html` | you, the designer, a review. One file, no network |
 #|| `summary.md` | a mail, a wiki, the message of a Jenkins build |
 #|| `junit.xml` | Jenkins. One case for each simulation, and one failure for each open bug: the build stays red while a bug is hidden by a temporary correction |
-#|| `result.json` | your own scripts |
+#|| `result.json` | verdict, design and test bench fingerprint, simulation counts, open bugs and replay commands for CI |
 #|
 #|The page has nine tabs:
 #|
@@ -197,11 +197,24 @@ if __name__ == "__main__":
 #|- **Specification**: the text itself, sentence by sentence, with its evidence in the margin. Open a requirement to follow it from its sentence to its check. The same thing as a table shows which kind of evidence is missing.
 #|- **Traceability**: features, tests, checkers, coverage and mutations in five lists that filter each other. Press a requirement: its tests, its checkers, the crossings and configurations seen around it, and the mutations noticed in it. Press a test: what it verifies, and what only this test verifies. "Only the weak points" keeps the requirements and the checkers that never noticed a mutation. The address keeps the choice, for example `index.html#trace?req=REQ-012`.
 #|- **Timing**: each pair of events, at each distance in clock cycles, in all states or in one configuration at a time.
-#|- **Tests**: each simulation, the failures by kind, the last regressions.
+#|- **Tests**: filter by outcome, then search by test, seed, signature, message, arguments or bug ID. Select a simulation to see its diagnostic and copy the replay command. Round markers target rare crossings. The address links to that run in this report.
 #|- **Detection**: the mistakes made on purpose, those that nobody noticed first, and the blind exam.
 #|- **Help**: the words, what the evidence does not cover, who does what.
 #|
 #|Also useful: `python3 -m argos why REQ-012` for one requirement, `python3 -m argos bug BUG-001 --ticket` for one bug.
+#|
+#|### Use the report in CI
+#|
+#|`python3 -m argos report` writes all four files for every verdict. To require a result ready for human signature, run `python3 -m argos report --require-ready`. After writing the files, this command exits with code 0 for `ready` and 1 for `blocked` or `incomplete`. In Jenkins, publish `junit.xml` and archive the whole report folder in an `always` step so you can inspect failed builds.
+#|
+#|Read `verdict` and `ready` in the current build's `result.json`. An open bug or unexplained failure gives `blocked`. Missing evidence or a simulation without a verdict gives `incomplete` when nothing else blocks signature. The original summary fields are still available.
+#|
+#|- `stamp` identifies the design and test bench. `counts` separates `pass`, `fail`, `hang` and `none`.
+#|- `open_bugs` includes the affected requirement and whether a temporary fix masks the bug. Each open bug also fails a JUnit case.
+#|- `problems` contains each simulation that did not pass. Use its `report` path relative to the archived folder, or run its `replay` command from the project. Run numbers belong to that single report. To see all problems, open `index.html#tests?status=problem`.
+#|- A lost job or an incomplete simulation counts as a JUnit error. Run `python3 -m argos retry` to replay every simulation without a verdict on this version, with the original test, seed and arguments. The first verdict replaces the missing result. Generate the report again.
+#|
+#|`retry` leaves completed simulations and regression history alone. It exits with code 1 if any retried simulation fails, times out or still has no verdict. It exits with code 0 when all retries pass or there is nothing to retry. Check `argos triage` for earlier failures. If an older project lacks a crossing target file, restore it in `argos_data/aims/` before retrying.
 #|
 #|## The Copilot plugin
 #|
@@ -391,6 +404,7 @@ if __name__ == "__main__":
 #|| They want | You do |
 #||---|---|
 #|| to know where it stands, whether it can be signed, why something is not verified | skill `argos-results` |
+#|| to investigate a failed build or a simulation without a verdict | skill `argos-results`. Give the reason, the link to the simulation and its replay command. |
 #|| to answer, accept, refuse, or change a decision | skill `argos-decide`, to the letter |
 #|| to understand a bug, or to tell the designer | skill `argos-bug` |
 #|| to know how Argos works, what a word means, why something fails | skill `argos-help` |
@@ -510,7 +524,7 @@ if __name__ == "__main__":
 #|---
 #|name: second-reader
 #|description: Answers concrete questions from the specification alone, without seeing the first reader's answers. Use another model than the reader's.
-#|tools: read execute
+#|tools: read edit execute
 #|skills: reading-specs
 #|---
 #|Another reader has already read this specification. You check that two people understand it in the same way.
@@ -519,7 +533,7 @@ if __name__ == "__main__":
 #|
 #|Write "unspecified" when the specification does not decide. Do not guess what the other reader answered, and do not choose the most likely behaviour: a difference between you is exactly what we are looking for.
 #|
-#|Write the answers in a JSON file with the same shape, then run `python3 -m argos req grade <file> --by <your model>`.
+#|Use the edit tool only to write your answers in a new file named `argos-answers-<number>.json` in the project root, with the same shape, then run `python3 -m argos req grade <file> --by <your model>`.
 #=== argos/agents/skeptic.md
 #|---
 #|name: skeptic
@@ -1089,7 +1103,7 @@ if __name__ == "__main__":
 #|from .cfg import Stop
 #|from .faults import TEMPORAL, WEIGHT, Maker, edges
 #|from .ledger import Ledger, lower_bound, today
-#|from .sim import FIRST_ERROR, Sim, digest
+#|from .sim import FIRST_ERROR, Sim, digest, run_name
 #|from .svread import Reader
 #|
 #|DETECTED, VISIBLE, ABSORBED, UNEXERCISED = "detected", "visible", "absorbed", "unexercised"
@@ -1178,8 +1192,8 @@ if __name__ == "__main__":
 #|        seen = {}
 #|        for r, x in zip(runs, got):
 #|            if x.status == "none":
-#|                continue
-#|            if r[3] != x.pins:
+#|                raise Stop("screening %s seed %s gave no verdict: %s" % (r[0], r[1], x.why))
+#|            if x.status != "pass" or r[3] != x.pins:
 #|                raise Stop("%s seed %d: the copy does not behave like the design with every fault off. "
 #|                           "This is a defect of the tool, please report it." % r[:2])
 #|            for n in x.seen:
@@ -1207,7 +1221,7 @@ if __name__ == "__main__":
 #|
 #|    @staticmethod
 #|    def name(r):
-#|        return "%s.%s%s" % (r[0], r[1], "." + digest([r[2]])[:4] if r[2] else "")
+#|        return run_name(*r[:3])
 #|
 #|    def measure(self, chosen, tag):
 #|        """Would the regression that has just passed have noticed each of these faults?  First with a few runs of each
@@ -1227,8 +1241,10 @@ if __name__ == "__main__":
 #|        result, kills, used, total = {}, {}, {}, 0
 #|        for look, runs in enumerate((pool[:few], pool[few:max(few, self.cfg.num("faults", "runs", 200))])):
 #|            left = set(f.num for f in chosen if result.get(f.num, {}).get("status") != DETECTED)
-#|            if not runs or not left:
+#|            if not left:
 #|                break
+#|            if not runs:
+#|                continue
 #|            total += len(runs)
 #|            seen = dict((n, l) for n, l in self.screening(tag, runs).items() if n in left)
 #|            for f in chosen:
@@ -1317,6 +1333,19 @@ if __name__ == "__main__":
 #|
 #|    def exam(self, n):
 #|        """Faults that were never shown to anyone. The result is a rate; the misses then join the training set."""
+#|        from .approve import GATES, Approvals
+#|        from .state import State
+#|        if n <= 0:
+#|            raise Stop("exam -n needs a positive number of faults")
+#|        approvals = Approvals(self.cfg)
+#|        left = [g for g in GATES if approvals.open(g)]
+#|        if left:
+#|            raise Stop("a person has not accepted everything yet (%s): argos approve" % ", ".join(left))
+#|        if any(q["status"] == "open" for q in self.led.load("questions")):
+#|            raise Stop("a person must answer the open questions first: argos decide questions")
+#|        state = State(self.cfg)
+#|        if state.count()["none"]:
+#|            raise Stop("simulations without a verdict must be retried first: argos retry")
 #|        faults, _ = self.pool()
 #|        known = dict((r["key"], r) for r in self.led.load("faults"))
 #|        fresh = [f for f in faults if f.key not in known]
@@ -1326,15 +1355,19 @@ if __name__ == "__main__":
 #|        rows, dropped, runs = self.measure(chosen, "exam_")
 #|        good = [r for r in rows if r["status"] == DETECTED]
 #|        ok = [r for r in rows if r["status"] != "noresult"]
-#|        exam = {"id": self.led.next_id("exams", "EXAM"), "date": today(), "n": len(ok), "detected": len(good),
+#|        exam = {"id": self.led.next_id("exams", "EXAM"), "date": today(), "stamp": state.stamp,
+#|                "n": len(ok), "detected": len(good),
 #|                "at_least": round(lower_bound(len(good), len(ok)), 4), "runs": runs, "unseen_pool": len(fresh),
 #|                "temporal": [len([r for r in good if r["kind"] in TEMPORAL]), len([r for r in ok if r["kind"] in TEMPORAL])],
 #|                "missed": [r["key"] for r in ok if r["status"] != DETECTED], "time": int(time.time())}
-#|        self.led.add("exams", exam)
 #|        for r in rows:
-#|            r["exam"] = exam["id"]
+#|            if ok:
+#|                r["exam"] = exam["id"]
 #|            known[r["key"]] = r
 #|        self.led.save("faults", [r for _, r in sorted(known.items())])
+#|        if not ok:
+#|            raise Stop("no fault produced a verdict, no exam recorded")
+#|        self.led.add("exams", exam)
 #|        return exam, rows
 #|
 #|
@@ -2040,7 +2073,7 @@ if __name__ == "__main__":
 #|  next                       what to do now, and which agent should do it
 #|  status                     can it be signed, what is left and for whom, what was proven
 #|  why <REQ>                  the evidence for one requirement, step by step
-#|  report                     the page (work/report/index.html), with summary.md for a mail and junit.xml for Jenkins
+#|  report [--require-ready]   write HTML, Markdown, JUnit and JSON. With the flag, exit 1 unless ready for signature
 #|
 #|Specification
 #|  spec import [<file> --as <document>] | diff | show <clause> | search <text>
@@ -2059,6 +2092,7 @@ if __name__ == "__main__":
 #|  run <test> --seed <n> [--count <n>] [--fault <F>] [--args "+X=1"] [--aim "push=flush push>flush:1"]
 #|  regress [--scale 0.5]      all the tests with new seeds, the runs that aim at rare crossings, the test of every past bug
 #|  cross go | list [missing|thin|wrong|<event>]   crossings of events in time
+#|  retry                      rerun only simulations without a verdict, with their original seeds and arguments
 #|  triage                     the failures of this version, grouped by signature
 #|  bg <command ..>            run a long command in the background, then:  wait [--minutes 8] | stop
 #|
@@ -2437,10 +2471,16 @@ if __name__ == "__main__":
 #|def c_regress(cfg, a):
 #|    from .state import State
 #|    st = State(cfg, a.quiet)
-#|    got, runs, c = st.regress(a.scale, a.test)
-#|    say("%d runs: %d pass, %d fail, %d hang, %d without verdict" % (len(got), c["pass"], c["fail"], c["hang"], c["none"]))
+#|    if a.cmd == "retry":
+#|        c = st.retry()
+#|        if c is None:
+#|            return say("No simulations without a verdict on this version.")
+#|    else:
+#|        _, _, c = st.regress(a.scale, a.test)
+#|    total = sum(c.values())
+#|    say("%d run(s): %d pass, %d fail, %d hang, %d without verdict" % (total, c["pass"], c["fail"], c["hang"], c["none"]))
 #|    c_triage(cfg, a, st)
-#|    if c["pass"] != len(got):
+#|    if c["pass"] != total:
 #|        sys.exit(1)
 #|
 #|
@@ -2453,7 +2493,8 @@ if __name__ == "__main__":
 #|            "      " + State.replay(runs[0]))
 #|    none = [k for k, r in st.runs.items() if r["status"] == "none"]
 #|    if none:
-#|        say("  no verdict for %d run(s), for example %s: %s" % (len(none), none[0], st.runs[none[0]]["why"]))
+#|        say("  no verdict for %d run(s), for example %s: %s" % (len(none), none[0], st.runs[none[0]]["why"]),
+#|            "      " + State.replay(none[0]), "  retry all simulations without a verdict: argos retry")
 #|    if not sig and not none:
 #|        say("  no failure on this version (%d runs)" % len(st.runs))
 #|
@@ -2469,6 +2510,7 @@ if __name__ == "__main__":
 #|    if a.what == "go":
 #|        test, aims = cfg.get("crossings", "test"), Aims(cfg)
 #|        n, before, missed, tried = a.count or cfg.num("crossings", "runs", 8), c, {}, 0
+#|        noop = set()
 #|        st.sim.build_or_stop("plain")
 #|        for turn in range(cfg.num("crossings", "rounds", 5)):
 #|            want = sorted(k for k, v in t.items() if v in ("missing", "thin") and missed.get(k, 0) < 2 * n)
@@ -2481,26 +2523,30 @@ if __name__ == "__main__":
 #|            got = st.sim.run("plain", jobs, "crossings, round %d, %d wanted" % (turn + 1, len(want)))
 #|            for (d, _, s, _x), r in zip(jobs, got):
 #|                st.add(test, s, r, aims.arg(aim))
-#|                for m in re.findall(r"\[ARGOS_UNREACHED\] (\S+)", open(os.path.join(d, "run.log"), errors="replace").read()):
+#|                log = os.path.join(d, "run.log")
+#|                if not os.path.exists(log):
+#|                    log = os.path.join(d, "run.out")
+#|                if not os.path.exists(log):
+#|                    continue
+#|                with open(log, errors="replace") as f:
+#|                    text = f.read()
+#|                noop.update(re.findall(r"\[ARGOS_NO_OP\] (\S+)", text))
+#|                for m in re.findall(r"\[ARGOS_UNREACHED\] (\S+)", text):
 #|                    missed[m] = missed.get(m, 0) + 1
 #|            st.save()
 #|            tried, t = tried + n, cr.table(st.ev)
 #|            hit = [k for k in want if st.ev.cells.get(k, 0) > seen.get(k, 0)]
 #|            if hit:
 #|                aims.keep(aim, test, n, len(want))               # they will be needed again on the next version
-#|            else:
-#|                aims.drop(aim)
+#|            # Even an unsuccessful round needs its target file for replay.
 #|            if any(r.status != "pass" for r in got):
 #|                break
 #|        if not tried:
 #|            return say("Every possible crossing has been seen at least %d times, in %d runs or more." % (cr.need, cr.need_runs))
 #|        c = count(t)
 #|        say("%d of %d possible crossings before, %d after %d runs" % (before["done"], c["possible"], c["done"], tried))
-#|        if st.signatures():
+#|        if st.signatures() or st.count()["none"]:
 #|            c_triage(cfg, a, st)
-#|        noop = set()
-#|        for d, _, _, _ in jobs:
-#|            noop |= set(re.findall(r"\[ARGOS_NO_OP\] (\S+)", open(os.path.join(d, "run.log"), errors="replace").read()))
 #|        if noop:
 #|            say("No operation of the environment produces %s: its crossings only happen by chance. Add one." % ", ".join(sorted(noop)))
 #|        never = sorted(k for k, v in t.items() if v in ("missing", "thin") and missed.get(k, 0) >= n)
@@ -2508,6 +2554,8 @@ if __name__ == "__main__":
 #|            say("%d never happened whatever the offset. For each one: excluded by the specification (declare it with its"
 #|                % len(never), "reason in the events file), or an operation is missing in the environment:")
 #|            _cells(never[:60])
+#|        if any(r.status != "pass" for r in got):
+#|            sys.exit(1)
 #|        return
 #|    pick = a.args[0] if a.args else "missing"
 #|    if pick in ("missing", "thin", "wrong", "done", "impossible"):
@@ -2647,17 +2695,8 @@ if __name__ == "__main__":
 #|
 #|
 #|def c_exam(cfg, a):
-#|    from .approve import GATES, Approvals
-#|    left = [g for g in GATES if Approvals(cfg).open(g)]
-#|    if left:
-#|        raise Stop("a person has not accepted everything yet (%s): argos approve" % ", ".join(left))
 #|    from .campaign import Campaign
-#|    from .state import State
-#|    led = Ledger(cfg)
-#|    e, rows = Campaign(cfg, a.quiet).exam(a.n)
-#|    ex = led.load("exams")
-#|    ex[-1]["stamp"] = State(cfg).stamp
-#|    led.save("exams", ex)
+#|    e, _ = Campaign(cfg, a.quiet).exam(a.n)
 #|    say("%s: %d of %d faults that nobody had seen are detected (%s)" % (e["id"], e["detected"], e["n"], pct(e["detected"], e["n"])),
 #|        "  with 95 %% confidence, at least %.1f %% of the faults of this kind would be" % (100 * e["at_least"]),
 #|        "  mistakes in time: %d of %d" % tuple(e["temporal"]))
@@ -2805,6 +2844,8 @@ if __name__ == "__main__":
 #|    out, s = write(cfg)
 #|    say("%s. %s" % (cfg.name, s.title), *["  " + w for w in s.why])
 #|    say("", "written: " + out, "         summary.md for a mail, junit.xml for Jenkins and result.json are next to it")
+#|    if a.require_ready and not s.ready:
+#|        sys.exit(1)
 #|
 #|
 #|def c_config(cfg, a):
@@ -2938,6 +2979,7 @@ if __name__ == "__main__":
 #|    cmd("run", c_run, A("test"), A("--seed", type=int, default=1), A("--count", type=int, default=1), A("--fault"), A("--args", dest="args_"),
 #|        A("--aim"))
 #|    cmd("regress", c_regress, A("--scale", type=float, default=1.0), A("--test", action="append"))
+#|    cmd("retry", c_regress)
 #|    cmd("triage", c_triage)
 #|    cmd("cross", c_cross, what, rest, n)
 #|    cmd("train", c_train, A("--sample", type=int))
@@ -2964,7 +3006,7 @@ if __name__ == "__main__":
 #|    cmd("card", c_card, A("item", nargs="?"))
 #|    cmd("heard", c_heard, A("mark"))
 #|    cmd("decide", c_decide, A("item", nargs="?"))
-#|    cmd("report", c_report)
+#|    cmd("report", c_report, A("--require-ready", action="store_true", help="exit 1 after writing the report unless ready for signature"))
 #|    cmd("doctor", c_doctor)
 #|    cmd("config", c_config, rest)
 #|    cmd("sources", c_sources, what)
@@ -4393,7 +4435,6 @@ if __name__ == "__main__":
 #|def steps(cfg):
 #|    """[(name, done, what is true now, [what to do])], in the order of the work. done is None for what cannot be done yet."""
 #|    from .approve import GATES, Approvals
-#|    from .plan import tasks
 #|    from .req import Requirements
 #|    from .result import Result
 #|    from .sources import listed, revision
@@ -4429,8 +4470,8 @@ if __name__ == "__main__":
 #|                        [GUIDE + '"What waits for me?"        or: python3 -m argos decide'] if wait else []))
 #|    try:
 #|        r = Result(cfg)
-#|        mine = [t for t in tasks(cfg, 99) if t.who == "person"]
-#|        rest = [t for t in tasks(cfg, 99) if t.who != "person"]
+#|        mine = [t for t in r.tasks if t.who == "person"]
+#|        rest = [t for t in r.tasks if t.who != "person"]
 #|    except Stop as x:
 #|        why = " ".join(str(x).replace("argos: ", "").split())
 #|        out.append(("Let the agents work", False, "the test bench cannot be built yet: " + (why if len(why) < 140 else why[:137] + "..."), [LEAD + '"Go on"']))
@@ -4440,7 +4481,7 @@ if __name__ == "__main__":
 #|    out.append(("Let the agents work", bool(ran) and not rest, "%d task%s left for them" % (len(rest), "" if len(rest) == 1 else "s") if rest else "they have finished" if ran else "",
 #|                [LEAD + '"Go on"'] if rest else []))
 #|    n = sum(len(r.ap.waiting(g)) for g in GATES) + len(r.questions)
-#|    out.append(("Decide and sign", r.title.startswith("Ready") and not mine, r.title if ran else "", [GUIDE + '"Can I sign?"        or: python3 -m argos report'] +
+#|    out.append(("Decide and sign", r.ready and not mine, r.title if ran else "", [GUIDE + '"Can I sign?"        or: python3 -m argos report'] +
 #|                ([GUIDE + '"What waits for me?"        %d decision%s' % (n, "" if n == 1 else "s")] if n else [])))
 #|    return out
 #|
@@ -4727,6 +4768,10 @@ if __name__ == "__main__":
 #|            f.write(json.dumps(row, sort_keys=True, ensure_ascii=False) + "\n")
 #|        return row
 #|
+#|    def completed_exams(self):
+#|        """Older ledgers can contain exams for which no fault produced a verdict."""
+#|        return [exam for exam in self.load("exams") if exam.get("n", 0) > 0]
+#|
 #|    def next_id(self, name, prefix):
 #|        n = 0
 #|        for r in self.load(name):
@@ -4800,7 +4845,7 @@ if __name__ == "__main__":
 #|import os
 #|import re
 #|
-#|from .sim import read_evidence
+#|from .sim import read_evidence, run_name
 #|from .timing import split
 #|
 #|
@@ -4831,11 +4876,14 @@ if __name__ == "__main__":
 #|    The pins say whether a directory still holds the same run."""
 #|    links = {}
 #|    for key, r in sorted(runs.items()):
-#|        test, seed, _ = parts(key)
+#|        test, seed, extra = parts(key)
 #|        if r["status"] != "pass":
 #|            continue
-#|        for d in ("regress/%s.%s", "regress/%s.%s.x", "cross/%s.%s", "runs/%s.%s"):
-#|            d = os.path.join(work, d % (test, seed))
+#|        name = run_name(test, seed, extra)
+#|        plain = run_name(test, seed, "")
+#|        for folder, filename in (("retry", name), ("regress", name), ("regress", plain + ".x"),
+#|                                 ("cross", plain), ("runs", plain)):
+#|            d = os.path.join(work, folder, filename)
 #|            try:
 #|                log = open(os.path.join(d, "run.log"), errors="replace").read()
 #|            except OSError:
@@ -4956,18 +5004,30 @@ if __name__ == "__main__":
 #|    return len([f for f in os.listdir(d) if f.endswith(".json")]) if os.path.isdir(d) else 0
 #|
 #|
-#|def tasks(cfg, limit=8):
+#|def tasks(cfg, limit=8, st=None):
 #|    out = []
 #|
 #|    def add(who, title, *todo):
 #|        out.append(Task(who, title, list(todo)))
 #|    led, rq = Ledger(cfg), Requirements(cfg)
-#|    if cfg.bench() and not os.path.exists(os.path.join(cfg.work, "doctor.ok")):
+#|    bench = cfg.bench()
+#|    if bench and not os.path.exists(os.path.join(cfg.work, "doctor.ok")):
 #|        add("script", "Check the installation", "argos doctor")
+#|    qs = [q for q in led.load("questions") if q["status"] == "open"]
+#|    if qs:
+#|        add("person", "Answer %s on the specification" % nb(len(qs), "question"), "argos decide questions")
+#|    if bench and st is None:
+#|        try:
+#|            st = State(cfg)
+#|        except Stop as x:
+#|            add("stimulus", "The environment cannot be built yet", str(x))
+#|    missing = st.count()["none"] if st else 0
+#|    if missing:
+#|        add("script", "Retry %s without a verdict" % nb(missing, "simulation"), "argos retry")
 #|    # ---- the specification
 #|    if not rq.spec.docs:
 #|        add("script", "Import the specification", "argos spec import")
-#|        return out
+#|        return out[:limit]
 #|    gaps, total, _ = rq.gaps()
 #|    if gaps:
 #|        add("reader", "Read the specification: %d of %d pieces of text are left" % (len(gaps), total),
@@ -4976,8 +5036,9 @@ if __name__ == "__main__":
 #|    if stale:
 #|        add("reader", "%s from a clause that changed: %s" % (nb(len(stale), "requirement"), some([r["id"] for r in stale])),
 #|            "argos spec diff")
-#|    if not gaps and rq.quiz():
-#|        add("reader", "Read a second time: answer %s without seeing the answers of the first reader" % nb(len(rq.quiz()), "example"),
+#|    quiz = rq.quiz() if not gaps else []
+#|    if quiz:
+#|        add("second-reader", "Answer %s independently from the specification" % nb(len(quiz), "example"),
 #|            "Use another model than the first reader.", "argos req quiz")
 #|    if not rq.all:
 #|        return out[:limit]
@@ -5009,15 +5070,12 @@ if __name__ == "__main__":
 #|        add("oracle", "The test bench still checks requirements that were dropped: %s" % some(ghosts),
 #|            "Remove these checks, or a correct design will fail.")
 #|    # ---- simulations
-#|    if not cfg.bench():
+#|    if not bench:
 #|        if not unsure:                                           # its interfaces follow from the specification that a person accepted
 #|            add("stimulus", "Write the test bench: there is none yet", "Its file list goes in %s, with argos/sv/argos_pkg.sv first." % cfg.get("project", "files"),
 #|                "An example that compiles: argos/example (demo/tb in the kit). Then: argos doctor")
 #|        return out[:limit]
-#|    try:
-#|        st = State(cfg)
-#|    except Stop as x:
-#|        add("stimulus", "The environment cannot be built yet", str(x))
+#|    if st is None:
 #|        return out[:limit]
 #|    if not st.runs:
 #|        add("script", "No result yet on this version", "argos regress")
@@ -5043,7 +5101,7 @@ if __name__ == "__main__":
 #|            "Write the check that would decide, from the clause, and run the regression." if y.get("req") else
 #|            "Decide it with a run, a claim or a question.",
 #|            'Then: argos hunt close %s %d --why "..."' % (h["id"], i))
-#|    if st.trained != "yes" and not new:
+#|    if st.trained != "yes" and not new and not missing:
 #|        add("script", "Measure again how well mistakes are noticed: the figures come from an earlier version", "argos train")
 #|    vis = [f for f in faults if f["status"] == VISIBLE]
 #|    if vis:
@@ -5066,12 +5124,9 @@ if __name__ == "__main__":
 #|    if untested:
 #|        add("saboteur", "Break %s on purpose, nobody has seen a violation yet: %s" % (nb(len(untested), "requirement"), some([r["id"] for r in untested])),
 #|            "argos sabotage list")
-#|    qs = [q for q in led.load("questions") if q["status"] == "open"]
-#|    if qs:
-#|        add("person", "Answer %s on the specification" % nb(len(qs), "question"), "argos decide questions")
 #|    # ---- the exam
-#|    if not any(ap.open(g) for g in GATES) and all(t.who == "person" for t in out):
-#|        ex = led.load("exams")
+#|    if not out and not any(ap.open(g) for g in GATES):
+#|        ex = led.completed_exams()
 #|        if not ex or ex[-1].get("stamp") != st.stamp:
 #|            out.insert(0, Task("script", "Nothing left to close: time for a blind exam", ["argos exam"]))
 #|        else:
@@ -5241,8 +5296,53 @@ if __name__ == "__main__":
 #|.picked{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,440px),1fr));gap:0 18px;align-items:start}.picked .bug{min-width:0;padding:20px 22px}.picked h3{font-size:1.1875rem;overflow-wrap:anywhere;margin-bottom:8px}.picked .facts{margin:12px 0;grid-template-columns:minmax(110px,190px) minmax(0,1fr)}.picked .facts dt{padding-right:16px}
 #|.picked .diff{white-space:pre-wrap;padding:11px 13px}.it5[aria-pressed=true] .mk{background:var(--sheet);border-radius:50%}.lk{border:0;background:none;padding:0;color:var(--link);text-decoration:underline;text-underline-offset:3px}
 #|/* tests */
-#|.runs{display:flex;flex-wrap:wrap;gap:3px}.runs button{width:16px;height:16px;border:0;border-radius:3px;background:var(--good);padding:0}.runs button:hover{outline:2px solid var(--ink)}
-#|.runs .fail,.runs .hang{background:var(--bad)}.runs .none{background:var(--gold)}.runs .aimed{border-radius:50%}
+#|.run-overview {
+#|  display:grid;
+#|  grid-template-columns:repeat(4,minmax(0,1fr));
+#|  border-block:1px solid var(--line);
+#|  margin:22px 0 38px;
+#|  padding:14px 0;
+#|}
+#|.run-overview>* {display:flex;align-items:baseline;gap:8px;padding:0 16px;color:var(--ink2);font-size:.9375rem}
+#|.run-overview>*+* {border-left:1px solid var(--line)}
+#|.run-overview b {font-size:1.45rem;font-weight:650;font-variant-numeric:tabular-nums}
+#|.run-overview a {color:var(--ink);text-decoration:none}
+#|.run-overview a:hover {text-decoration:underline}
+#|.run-overview .pass b,.run-detail.pass strong {color:var(--good)}
+#|.run-overview .fail b,.run-overview .hang b,.run-detail.fail strong,.run-detail.hang strong {color:var(--bad)}
+#|.run-overview .none b,.run-detail.none strong {color:var(--warn)}
+#|.run-browser {scroll-margin-top:20px;margin-top:26px}
+#|.run-browser .btn:disabled {opacity:.55;cursor:default}
+#|.run-detail {
+#|  padding:16px 18px;
+#|  background:var(--sheet);
+#|  border:1px solid var(--line);
+#|  border-left:4px solid var(--good);
+#|  border-radius:8px;
+#|  overflow-wrap:anywhere;
+#|}
+#|.run-detail.fail,.run-detail.hang {border-left-color:var(--bad)}
+#|.run-detail.none {border-left-color:var(--warn)}
+#|.run-title {display:flex;align-items:baseline;gap:4px 16px;flex-wrap:wrap}
+#|.failure-group {border-top:1px solid var(--line);padding:14px 0;overflow-wrap:anywhere}
+#|.failure-group p {margin:5px 0}
+#|.run-title span {font-size:.875rem;color:var(--ink2)}
+#|.run-message:not(:empty) {margin:8px 0;white-space:pre-wrap}
+#|.runs {display:flex;flex-wrap:wrap;gap:6px;margin:3px 0 8px}
+#|.runs button {width:20px;height:20px;border:0;border-radius:4px;background:var(--good);padding:0}
+#|.runs button:hover,.runs button[aria-pressed=true] {outline:2px solid var(--ink);outline-offset:1px}
+#|.runs button:focus-visible {outline:3px solid var(--gold);outline-offset:2px}
+#|.runs .fail {background:var(--bad)}
+#|.runs .hang {background:repeating-linear-gradient(45deg,var(--bad) 0 4px,var(--sheet) 4px 6px)}
+#|.runs .none {background:var(--gold)}
+#|.runs .aimed {border-radius:50%}
+#|@media (max-width:760px) {
+#|  .run-overview {grid-template-columns:repeat(2,minmax(0,1fr));row-gap:8px}
+#|  .run-overview>* {padding:0 8px}
+#|  .run-overview>:nth-child(3) {border:0}
+#|  .run-browser {scroll-margin-top:110px}
+#|  .runs button {width:26px;height:26px}
+#|}
 #|.plain{width:100%;border-collapse:collapse;font-size:.9375rem;margin-top:10px}.plain th{text-align:left;font-weight:600;color:var(--ink2);font-size:.875rem;padding:0 14px 7px 0;border-bottom:1px solid var(--none);white-space:nowrap}
 #|.plain td{border-bottom:1px solid var(--line);padding:9px 14px 9px 0;vertical-align:top}.plain td.num,.plain th.num{text-align:right}
 #|.empty{background:var(--sheet);border:1px solid var(--line);border-radius:12px;padding:20px 22px;margin-top:14px}.empty p:last-child{margin:0}
@@ -5331,7 +5431,7 @@ if __name__ == "__main__":
 #|
 #|/* ---- shell */
 #|const openBugs=D.bugs.filter(b=>['claimed','confirmed'].includes(b.status)),V=D.reqs.filter(r=>r.state==='verified').length;
-#|const REQ=Object.fromEntries(D.reqs.map(r=>[r.id,r])),failed=D.runs.filter(r=>r[2]!=='pass').length;
+#|const REQ=Object.fromEntries(D.reqs.map(r=>[r.id,r])),failed=D.runs.length-D.counts.pass;
 #|const TABS=[['result','Result'],['decide','Your decisions',D.cards.length,'you','cards wait for you'],['bugs','Bugs',openBugs.length,'alert','bugs open'],
 #| ['spec','Specification',D.reqs.length-V,'','requirements without all their evidence',1],['trace','Traceability'],['timing','Timing',D.cross.missing+D.cross.thin+D.cross.wrong,'','crossings missing, rare or wrong'],
 #| ['tests','Tests',failed,'alert','simulations that did not pass'],['detection','Detection',D.weak.length,'','injected mistakes that nobody noticed'],['help','Help',0,'','',1]];
@@ -5339,7 +5439,7 @@ if __name__ == "__main__":
 #|const goTab=id=>{for(const [k] of TABS){const on=k===id;P[k].hidden=!on;B[k].setAttribute('aria-selected',String(on));B[k].tabIndex=on?0:-1}
 #|  const t=B[id],l=t.parentNode;if(l.scrollWidth>l.clientWidth)l.scrollLeft=t.offsetLeft-l.clientWidth/2+t.offsetWidth/2;
 #|  P[id].querySelectorAll('.lanes thead .hit').forEach(h=>{const s=h.closest('.scroll');s.scrollLeft=h.offsetLeft-s.clientWidth/2-20})};
-#|const pickTab=(k,focus)=>{goTab(k);history.replaceState(null,'',k==='trace'?traceHash():'#'+k);scrollTo(0,0);if(focus)B[k].focus()};
+#|const pickTab=(k,focus)=>{goTab(k);if(k==='tests'&&D.runs.length)showRuns('');history.replaceState(null,'',k==='trace'?traceHash():'#'+k);scrollTo(0,0);if(focus)B[k].focus()};
 #|{const list=$('div',{role:'tablist','aria-label':'Parts of the report',on:{keydown:e=>{const i=TABS.findIndex(t=>B[t[0]]===document.activeElement),d={ArrowDown:1,ArrowRight:1,ArrowUp:-1,ArrowLeft:-1}[e.key];
 #|  const n=e.key==='Home'?0:e.key==='End'?TABS.length-1:d?(i+d+TABS.length)%TABS.length:-1;if(n>=0){e.preventDefault();pickTab(TABS[n][0],true)}}}});
 #|for(const [k,t,n,c,mean,gap] of TABS){
@@ -5362,12 +5462,23 @@ if __name__ == "__main__":
 #|      return $('td',{class:c===at&&'hit',tip:e&&`Cycle ${c}: ${D.events[n]||n}${e[2]?' ('+e[2]+')':''}`},e&&$('i',{role:'img','aria-label':`${n} in cycle ${c}`}))}))))))}
 #|const names=b=>[...new Set((b.events||[]).filter(e=>e[0]===b.moment).map(e=>e[1]))];
 #|
+#|const runLabels = {pass:'Passed', fail:'Failed', hang:'Timed out', none:'No verdict'};
+#|
 #|/* ---- result */
 #|{const b=openBugs[0],fig=b&&b.moment!=null&&$('figure',null,lanes(b,10),$('figcaption',null,`Cycle ${b.moment}: ${listed(names(b))}${names(b).length>1?' fall together':''}. ${b.seen.replace(/ \(cycle.*$/,'')}.`));
 #|const then=D.why.slice(1);
 #|put('result',$('section',{id:'answer',class:'answer '+D.tone+(fig?' two':'')},$('div',null,$('h2',null,D.title),$('p',{class:'why'},D.why[0]),then.map(t=>$('p',{class:'then'},t)),
-#|    $('div',{class:'acts'},b&&$('a',{class:'btn main',href:'#'+b.id},'See the bug'),!b&&(D.strange.some(f=>!f.bug)?$('a',{class:'btn main',href:'#tests'},'See the failures'):D.tone==='good'?$('a',{class:'btn main',href:'#limits'},'Read what it does not say'):D.cards.length>0?$('a',{class:'btn main',href:'#decide'},'See your decisions'):!D.reqs.length&&$('a',{class:'btn main',href:'#spec'},'See the specification')),b&&copyBtn('Copy the ticket for the designer',b.ticket),copyBtn('Copy this summary',D.summary))),fig),
+#|    $('div',{class:'acts'},b&&$('a',{class:'btn main',href:'#'+b.id},'See the bug'),!b&&(D.strange.some(f=>!f.bug)?$('a',{class:'btn main',href:'#tests?status=problem'},'See the failures'):D.counts.none?$('a',{class:'btn main',href:'#tests?status=none'},'Review missing verdicts'):D.tone==='good'?$('a',{class:'btn main',href:'#limits'},'Read what it does not say'):D.cards.length>0?$('a',{class:'btn main',href:'#decide'},'See your decisions'):!D.reqs.length&&$('a',{class:'btn main',href:'#spec'},'See the specification')),b&&copyBtn('Copy the ticket for the designer',b.ticket),copyBtn('Copy this summary',D.summary))),fig),
 #|  D.holds.length>0&&$('section',{id:'holds',style:'margin-top:26px'},$('h3',null,'What holds today'),$('ul',{class:'holds',style:'margin-top:10px'},D.holds.map(h=>$('li',null,mark('ok'),$('span',null,up(h)+'.'))))));
+#|if (D.runs.length) {
+#|  const overview = $('nav', {class:'run-overview', 'aria-label':'Simulation results'});
+#|  for (const [status, label] of Object.entries(runLabels)) {
+#|    const count = D.counts[status];
+#|    const content = [$('b', null, N(count)), label];
+#|    overview.append(count ? $('a', {class:status, href:'#tests?status='+status}, content) : $('span', null, content));
+#|  }
+#|  put('result', overview);
+#|}
 #|if(D.left.length)put('result',sect('left','What is left, and for whom',null,$('dl',{class:'left'},D.left.map(([g,rows])=>$('div',null,$('dt',{class:g==='you'&&'you'},Object.fromEntries(D.groups)[g]),
 #|  g==='agents'?$('dd',null,$('div',null,$('ul',null,rows.map(r=>$('li',null,r.text+'. ',$('a',{href:'#'+r.to},'See')))),$('p',{class:'sub'},'In the chat, choose the agent ',$('b',null,'lead'),' and write: “Go on.” It hands out this work.')))
 #|  :$('dd',null,rows.map(r=>$('div',null,$('p',null,r.text+'. ',r.to&&$('a',{href:'#'+r.to},'See')),$('div',null,r.ask&&$('p',{class:'sub',style:'margin-bottom:8px'},'In the chat, ask the agent ',$('b',null,'guide'),`: “${r.ask}” Or in a terminal:`),r.do[0]&&cmd(r.do[0]))))))))));
@@ -5570,8 +5681,8 @@ if __name__ == "__main__":
 #| req(v){if(v[0]==='§'){const c=D.spec.find(c=>'§'+c.clause===v),rs=D.reqs.filter(r=>CL[r.id]===c),st=s=>rs.filter(r=>r.state===s).length;
 #|   return [`Clause ${c.clause}, ${c.title}`,fact(['Where it stands',[['verified','with all their evidence'],['partial','with evidence missing'],['none','not verified'],['open','with an open bug']].filter(([s])=>st(s)).map(([s,t])=>`${st(s)} ${t}`).join(', ')],['Weak points',jump('req',LISTS.req({}).filter(x=>x.why&&x.g===v).map(x=>x.id))]),$('a',{href:'#clause-'+c.clause},'Read the clause')]}
 #|  const r=REQ[v],lack=D.stepnames.filter(([k])=>['no','bad'].includes(r.steps[k][0]));return [`${v}, clause ${r.clause}`,$('p',null,r.says),fact(['In the specification',['“',tick(r.quote[0]),'”']],r.how&&['How it is checked',r.how],T.some(x=>x.r===v)&&['Never verified with',jump('cov',covs.filter(c=>!c.a&&!RC[v].has(c.i)).map(c=>c.id))],['What is missing',lack.length?lack.map(([k,t])=>r.steps[k][1]).map((t,i)=>[i?'; ':'',i?t:up(t)]):'nothing']),$('a',{href:'#'+v},'Its evidence, step by step')]},
-#| test(v){const rs=D.runs.filter(r=>r[0]===v),ok=rs.filter(r=>r[2]==='pass').length,cv=[...TC[v].keys()].filter(k=>k<np&&!tests.some(t=>t!==v&&TC[t].has(k))).map(k=>covs[L.values.length+k].id);
-#|  return [v,fact(['Runs',rs.length?`${N(rs.length)}, ${ok===rs.length?'all passed':N(rs.length-ok)+' did not pass'}, ${N(rs.reduce((s,r)=>s+r[3],0))} clock cycles`:'none on this version'],['Requirements that only this test verifies',jump('req',only('t',v,'r'))],['Pairs of events that only this test creates',jump('cov',cv,6)],['Mutations it was the first to notice',N(caught['t'+v])]),cmd(`argos run ${v} --seed 1`)]},
+#| test(v){const rs=D.runs.filter(r=>r.test===v),ok=rs.filter(r=>r.status==='pass').length,cv=[...TC[v].keys()].filter(k=>k<np&&!tests.some(t=>t!==v&&TC[t].has(k))).map(k=>covs[L.values.length+k].id);
+#|  return [v,fact(['Runs',rs.length?`${N(rs.length)}, ${ok===rs.length?'all passed':N(rs.length-ok)+' did not pass'}, ${N(rs.reduce((s,r)=>s+r.cycles,0))} clock cycles`:'none on this version'],['Requirements that only this test verifies',jump('req',only('t',v,'r'))],['Pairs of events that only this test creates',jump('cov',cv,6)],['Mutations it was the first to notice',N(caught['t'+v])]),rs.length&&$('a',{href:'#tests?q='+encodeURIComponent(v)},'Inspect simulations'),cmd(`argos run ${v} --seed 1`)]},
 #| chk(v){const w=L.where[v]||[];return [v,w.length?src(w):$('p',{class:'sub'},'The test bench does not name it.'),fact(['Requirements that only this checker verifies',jump('req',only('c',v,'r'))],['Mutations it noticed first',caught['c'+v]?N(caught['c'+v]):'none. Nobody knows yet whether it would complain'])]},
 #| cov(v){const c=CK[v],never=D.reqs.filter(r=>T.some(x=>x.r===r.id)&&!RC[r.id].has(c.i)).map(r=>r.id);
 #|  return c.a?[c.label,$('p',{class:'sub'},`${up(D.events[c.a]||c.a)}${c.a===c.b?'':'; '+(D.events[c.b]||c.b)}. How many times each distance was seen:`),timeTable(c.a,null,false,null,[c.b])]
@@ -5598,18 +5709,125 @@ if __name__ == "__main__":
 #|  ['What coverage means here','Events crossed in time and configurations, as Argos counts them at the pins. The covergroups and the code coverage of IMC are not in this page.'])}
 #|
 #|/* ---- tests */
-#|{const by={};for(const r of D.runs)(by[r[0]]=by[r[0]]||[]).push(r);const rp=r=>`python3 -m argos run ${r[0]} --seed ${r[1]}${r[4]?` --args "${r[4]}"`:''}`,word={pass:'passed',fail:'failed',hang:'stopped by the time limit',none:'gave no verdict'};
-#|put('tests',sect('runs',!D.runs.length?'No simulation on this version yet':failed?`${S(failed,'simulation')} of ${N(D.runs.length)} did not pass`:`All ${N(D.runs.length)} simulations passed`,
+#|function simulationBrowser() {
+#|  const statuses = {all:'All results', problem:'All problems', ...runLabels};
+#|  const counts = {all:D.runs.length, problem:failed, ...D.counts};
+#|  const filter = $('select', {'aria-label':'Simulation status'},
+#|    Object.entries(statuses).map(([value,label]) => $('option', {value}, label+' ('+N(counts[value])+')')));
+#|  const search = $('input', {type:'search', placeholder:'Test, seed or error', 'aria-label':'Search simulations'});
+#|  const reset = $('button', {class:'btn', type:'button'}, 'Reset');
+#|  const summary = $('p', {class:'sub small', role:'status'});
+#|  const detail = $('article', {class:'run-detail', 'aria-live':'polite'});
+#|  const grid = $('dl', {class:'facts wide'});
+#|  let selected;
+#|
+#|  function inspect(run, button) {
+#|    if (selected) selected.setAttribute('aria-pressed','false');
+#|    selected = button;
+#|    button.setAttribute('aria-pressed','true');
+#|    detail.className = 'run-detail '+run.status;
+#|    detail.replaceChildren(
+#|      $('div', {class:'run-title'},
+#|        $('strong', null, runLabels[run.status]),
+#|        $('code', null, run.test),
+#|        $('span', null, 'Seed '+run.seed),
+#|        $('span', null, N(run.cycles)+' cycles')),
+#|      $('div', {class:'run-message'}, run.signature && $('code', null, run.signature+' '), run.message,
+#|        run.bug && $('a', {href:'#'+run.bug}, ' '+run.bug)),
+#|      cmd(run.replay));
+#|  }
+#|
+#|  function draw(target) {
+#|    const terms = search.value.toLowerCase().trim().split(/\s+/).filter(Boolean);
+#|    const groups = new Map();
+#|    const status = filter.value;
+#|    let count = 0;
+#|    for (const run of D.runs) {
+#|      if (status==='problem' ? run.status==='pass' : status!=='all' && run.status!==status) continue;
+#|      if (terms.length) {
+#|        const text = [run.test,run.seed,run.signature,run.message,run.args,run.bug].join(' ').toLowerCase();
+#|        if (!terms.every(term => text.includes(term))) continue;
+#|      }
+#|      if (!groups.has(run.test)) groups.set(run.test, []);
+#|      groups.get(run.test).push(run);
+#|      count++;
+#|    }
+#|    reset.disabled = !search.value && status==='all' && !target;
+#|    summary.textContent = count ? N(count)+' of '+S(D.runs.length,'simulation')+'. Select a seed to inspect it and copy its command.'
+#|                                : 'No simulations match these filters.';
+#|    grid.replaceChildren();
+#|    detail.hidden = !count;
+#|    selected = null;
+#|    let first, firstProblem;
+#|    for (const [test, runs] of groups) {
+#|      const row = $('div', {class:'runs'});
+#|      for (const run of runs) {
+#|        const label = test+' · Seed '+run.seed+' · '+runLabels[run.status]+' · '+N(run.cycles)+' cycles';
+#|        const button = $('button', {type:'button', class:run.status+(run.args.includes('+ARGOS_WANT=')?' aimed':''),
+#|          'aria-pressed':'false', 'aria-label':label+(run.args?' '+run.args:''), tip:run.message ? label+' · '+run.message : label});
+#|        button.addEventListener('click', () => {
+#|          inspect(run, button);
+#|          history.replaceState(null, '', run.report.slice(run.report.indexOf('#')));
+#|          reset.disabled = false;
+#|          copy(detail.querySelector('button'), run.replay);
+#|        });
+#|        row.append(button);
+#|        if (!first) first = [run,button];
+#|        if (!firstProblem && run.status!=='pass') firstProblem = [run,button];
+#|        if (run===target) inspect(run,button);
+#|      }
+#|      const cycles = runs.reduce((sum,run) => sum+run.cycles,0);
+#|      grid.append($('dt', null, $('a', {href:'#trace?test='+encodeURIComponent(test)}, $('code', null, test))),
+#|        $('dd', null, row, $('p', {class:'sub small'}, S(runs.length,'simulation')+', '+N(cycles)+' cycles')));
+#|    }
+#|    if (!selected && first) inspect(...(firstProblem || first));
+#|  }
+#|
+#|  function update() {
+#|    const params = new URLSearchParams();
+#|    if (filter.value!=='all') params.set('status',filter.value);
+#|    if (search.value) params.set('q',search.value);
+#|    history.replaceState(null,'','#tests'+(params.toString()?'?'+params:''));
+#|    draw();
+#|  }
+#|  search.addEventListener('input',update);
+#|  filter.addEventListener('change',update);
+#|  reset.addEventListener('click',() => {
+#|    search.value = '';
+#|    filter.value = 'all';
+#|    update();
+#|    search.focus();
+#|  });
+#|  const browser = $('div', {class:'run-browser'}, $('div', {class:'tools'}, filter, search, reset), summary, detail, grid);
+#|  window.showRuns = (query, target) => {
+#|    const params = new URLSearchParams(query);
+#|    const status = params.get('status');
+#|    filter.value = Object.keys(statuses).includes(status) ? status : 'all';
+#|    search.value = params.get('q') || '';
+#|    draw(target);
+#|    if (target || query) browser.scrollIntoView({block:'start'});
+#|    else scrollTo(0,0);
+#|  };
+#|  draw();
+#|  return browser;
+#|}
+#|
+#|{
+#|put('tests',sect('runs',!D.runs.length?'No simulation on this version yet':failed?`${N(failed)} of ${S(D.runs.length,'simulation')} did not pass`:`All ${N(D.runs.length)} simulations passed`,
 #|  D.runs.length?`On this version of the design and of the test bench: ${N(D.cycles)} clock cycles, ${N(D.checks)} comparisons made at the pins. A simulation passes only when it proves that it checked something.${D.masked.length?` ${listed(D.masked)} ${D.masked.length===1?'is':'are'} corrected on a copy of the design, so that the search goes on behind.`:''}`:'Every change of the design or of the test bench starts from zero. Older results do not count any more.',
 #|  !D.runs.length&&cmd('argos regress'),
-#|  D.strange.length>0&&[$('h3',null,'Failures, one line for each kind'),plain(['What happened','Simulations','Known as','See it again'],D.strange.map(f=>[f.msg,N(f.runs),f.bug?$('a',{href:'#'+f.bug},f.bug):'not explained yet',cmd(f.replay)]),[1])],
-#|  D.runs.length>0&&[$('h3',null,'Each simulation'),$('p',{class:'sub small'},'Press a square to copy its command. The round ones aim at a crossing that is rare.'),
-#|   $('dl',{class:'facts wide'},Object.entries(by).map(([t,rs])=>[$('dt',null,$('a',{href:'#trace?test='+encodeURIComponent(t)},$('code',null,t))),$('dd',null,$('div',{class:'runs'},rs.map(r=>$('button',{type:'button',class:r[2]+(r[4]?' aimed':''),'aria-label':`${t} seed ${r[1]} ${word[r[2]]}`,tip:`Seed ${r[1]}: ${word[r[2]]}, ${N(r[3])} cycles${r[5]?'. '+r[5]:''}`,on:{click:e=>{const b=e.currentTarget;navigator.clipboard&&navigator.clipboard.writeText(rp(r)).then(()=>{tip.textContent='Command copied'},()=>{})}}}))),
-#|     $('p',{class:'sub small',style:'margin-top:6px'},`${S(rs.length,'simulation')}, ${N(rs.reduce((s,r)=>s+r[3],0))} cycles, ${rs.every(r=>r[2]==='pass')?'all passed':rs.filter(r=>r[2]!=='pass').length+' not passed'}`))]))]),
+#|  D.runs.length>0&&simulationBrowser(),
+#|  D.strange.length>0&&[$('h3',null,'Failures by signature'),
+#|    D.strange.map(f => $('article', {class:'failure-group'},
+#|      $('div', {class:'run-title'},
+#|        $('a', {href:'#tests?status=problem&q='+encodeURIComponent(f.sig)}, $('code',null,f.sig)),
+#|        $('span', null, S(f.runs,'simulation')),
+#|        f.bug ? $('a', {href:'#'+f.bug}, f.bug) : $('span', null, 'Unexplained')),
+#|      $('p', null, f.msg), cmd(f.replay)))]),
 #| D.regressions.length>0&&sect('regressions','The last regressions','Each one uses new seeds. The test of every past bug is always in it.',plain(['Date','Simulations','Passed','Failed','Kinds of failure','Clock cycles','Duration','Version'],[...D.regressions].reverse().slice(0,12).map(r=>[r.date,N(r.runs),N(r.pass),N(r.fail+(r.none||0)),N(r.signatures),N(r.cycles),r.seconds<120?r.seconds+' s':Math.round(r.seconds/60)+' min',$('code',null,r.stamp)]),[1,2,3,4,5])));
 #|advice('tests',true,['Green is a beginning','It says that nothing the test bench can see went wrong. The tab Detection tells how much it can see.'],
 #|  D.strange.some(f=>!f.bug)&&['Explain every failure','Each kind ends as a bug, as a correction of the test bench with its reason, or as a question on the specification.','argos triage'],
-#|  ['Put it in Jenkins','junit.xml and summary.md are written next to this page. Publish the first as a test result, and the second in the message of the build.','argos report'],
+#|  ['Jenkins','Publish junit.xml and archive this report even if the build fails. To require a verdict ready for signature, use the command below.','argos report --require-ready'],
 #|  ['More seeds, or better tests?','When two regressions in a row bring no new crossing and no new failure, more seeds are only heat.','argos regress --scale 0.5'])}
 #|
 #|/* ---- detection */
@@ -5700,7 +5918,14 @@ if __name__ == "__main__":
 #|advice('help',true,['Ask in the chat','The agent guide knows this project and these words: “Why is this requirement not verified?”'],['What to do now','A script chooses the next task and the agent who should do it.','argos next'],['Is the wall up?','The agent that writes the checks must not read the RTL. This tells you whether the rule is enforced.','argos guard']);
 #|
 #|/* ---- links */
-#|const go=h=>{if(/^#trace\?/.test(h||'')){goTab('trace');showTrace(h.slice(7));scrollTo(0,0);return}
+#|const go=h=>{
+#|  if (D.runs.length && (/^#tests(?:\?|$)/.test(h) || /^#run-\d+$/.test(h))) {
+#|    goTab('tests');
+#|    const target = h.startsWith('#run-') ? D.runs[Number(h.slice(5))-1] : null;
+#|    showRuns(h.split('?')[1] || '', target);
+#|    return;
+#|  }
+#|  if(/^#trace\?/.test(h||'')){goTab('trace');showTrace(h.slice(7));scrollTo(0,0);return}
 #|  const id=decodeURIComponent((h||'').slice(1));
 #|  if(REQ[id]){goTab('spec');showReq(id);return}
 #|  if(/^u-/.test(id)&&!document.getElementById(id))wholeSpec();
@@ -5801,10 +6026,6 @@ if __name__ == "__main__":
 #|        old.append(snap)
 #|    pool, skipped = Campaign(cfg, True).pool()
 #|    cards, back = decisions(cfg, s)
-#|    runs = []
-#|    for k, r in sorted(st.runs.items()):
-#|        test, seed, extra = st.split(k)
-#|        runs.append([test, seed, r["status"], r.get("cycles", 0), extra, (r.get("msg") or r.get("why") or "") if r["status"] != "pass" else ""])
 #|    bugs = [dict(b, moment=moment(b)[0], seen=seen(b), replay=replay(b), ticket=ticket(cfg, b, c.rq.all, cr.events),
 #|                 clause=([r["clause"] for r in reqs if r["id"] == b["req"]] or [""])[0]) for b in c.bugs]
 #|    return {
@@ -5812,15 +6033,15 @@ if __name__ == "__main__":
 #|        "versions": [["Specification", "%s, %s" % (d["source"], d["revision"])] for d in c.rq.spec.docs.values()] +
 #|                    [["Design and test bench", st.stamp[:10]]] + [[x.name, sources.revision(x, cfg.root)] for x in sources.listed(cfg)],
 #|        "title": s.title, "why": s.why, "holds": s.holds, "proof": s.proof, "left": s.left, "groups": result.GROUPS, "summary": s.markdown(),
-#|        "tone": "good" if s.title.startswith("Ready") else "bad" if s.open or s.strange else "warn",
+#|        "tone": {"ready": "good", "blocked": "bad", "incomplete": "warn"}[s.verdict],
 #|        "stepnames": result.STEPS, "spec": text_of_the_spec(c.rq), "reqs": reqs,
 #|        "cards": cards, "back": back, "decided": s.decisions - s.decide, "decisions": s.decisions,
 #|        "events": dict((n, v["says"]) for n, v in cr.events.items()), "base": base,
 #|        "cells": {"names": cells, "count": [ev.cells.get(n, 0) for n in cells], "status": [c.table[n][0] for n in cells],
 #|                  "why": [reasons.index(why[n]) if why.get(n) else -1 for n in cells]}, "reasons": reasons,
 #|        "cross": s.cross, "need": [cr.need, cr.need_runs], "states": cr.states, "in_state": states, "moves": sorted(ev.moves.items()),
-#|        "runs": runs, "counts": s.runs, "cycles": ev.cycles, "checks": sum(j["n"] for j in s.judged),
-#|        "strange": [{"sig": k, "msg": v[0], "runs": len(v[1]), "bug": v[2], "replay": "python3 -m " + st.replay(v[1][0])} for k, v in st.signatures().items()],
+#|        "runs": list(s.simulations()), "counts": s.runs, "cycles": ev.cycles, "checks": sum(j["n"] for j in s.judged),
+#|        "strange": [{"sig": k, "msg": v[0], "runs": len(v[1]), "bug": v[2], "replay": "python3 -m " + st.replay(v[1][0])} for k, v in s.signatures.items()],
 #|        "regressions": [x for x in past if x.get("what") == "regression"][-30:],
 #|        "kinds": kinds, "fault_text": KINDS, "faults": s.faults, "pool": len(pool), "trained": st.trained == "yes",
 #|        "silent": ([x.get("silent") for x in past if x.get("what") == "training"] or [None])[-1],
@@ -6168,7 +6389,7 @@ if __name__ == "__main__":
 #|import json
 #|import os
 #|import re
-#|from xml.sax.saxutils import escape, quoteattr
+#|import xml.etree.ElementTree as ET
 #|
 #|from .approve import GATES, Approvals
 #|from .campaign import summary
@@ -6177,6 +6398,7 @@ if __name__ == "__main__":
 #|from .hunt import Hunt
 #|from .ledger import today
 #|from .plan import tasks
+#|from .state import State
 #|from .timing import count
 #|
 #|GROUPS = (("designer", "The designer"), ("you", "You"), ("agents", "The agents"), ("machine", "The machine"))
@@ -6218,7 +6440,7 @@ if __name__ == "__main__":
 #|
 #|
 #|def replay(b):
-#|    return "python3 -m argos run %s --seed %s%s" % (b["test"], b["seed"], ' --args "%s"' % b["extra"] if b.get("extra") else "")
+#|    return "python3 -m " + State.run_command(b["test"], b["seed"], b.get("extra"))
 #|
 #|
 #|def lanes(b, around=10):
@@ -6277,10 +6499,11 @@ if __name__ == "__main__":
 #|        self.judged = [c.judge(r) for r in c.rq.all]
 #|        self.cross, self.runs, self.faults = count(c.table), c.st.count(), summary(c.faults)
 #|        self.hunts = Hunt(cfg).coverage()
-#|        self.exams = c.led.load("exams")
+#|        self.exams = c.led.completed_exams()
 #|        self.open = [b for b in c.bugs if b["status"] in OPEN_BUG]
 #|        self.questions = [q for q in c.questions if q["status"] == "open"]
-#|        self.strange = [(s, v) for s, v in c.st.signatures().items() if not v[2]]
+#|        self.signatures = c.st.signatures()
+#|        self.strange = [(s, v) for s, v in self.signatures.items() if not v[2]]
 #|        ap = self.ap = Approvals(cfg)
 #|        self.wait = dict((g, len(ap.waiting(g))) for g in GATES)
 #|        self.waiting = set(k for k, _, _ in ap.waiting("requirements"))
@@ -6289,8 +6512,10 @@ if __name__ == "__main__":
 #|        self.decide = sum(self.wait.values()) + len(self.questions)
 #|        self.decisions = sum(self.items.values()) + len(c.questions)
 #|        self.proof = self._proof()
+#|        self.tasks = tasks(cfg, 99, c.st)
 #|        self.left = self._left()
-#|        self.title, self.why = self._title()
+#|        self.verdict, self.title, self.why = self._title()
+#|        self.ready = self.verdict == "ready"
 #|        self.holds = self._holds()
 #|
 #|    def steps(self, r, j):
@@ -6386,12 +6611,13 @@ if __name__ == "__main__":
 #|                                                             listed(["%d %s" % (n[k], TOLD[k][0 if n[k] == 1 else 1]) for k in KINDS if n[k]])),
 #|                               "do": ["argos decide"], "ask": "What waits for me?", "to": "decide"})
 #|        where = {"reader": "spec", "second-reader": "spec", "oracle": "spec", "hunter": "bugs", "skeptic": "bugs", "saboteur": "spec", "stimulus": "timing"}
-#|        for t in tasks(self.cfg, 99):
+#|        for t in self.tasks:
 #|            if t.who == "person":
 #|                continue
 #|            do = [x for x in t.todo if x.startswith("argos ")][:1]
+#|            target = "tests?status=none" if "argos retry" in do else where.get(t.who, "detection")
 #|            out["machine" if t.who == "script" else "agents"].append(
-#|                {"text": t.title, "do": do, "who": t.who if t.who != "script" else None, "to": where.get(t.who, "detection")})
+#|                {"text": t.title, "do": do, "who": t.who if t.who != "script" else None, "to": target})
 #|        return [[g, out[g]] for g, _ in GROUPS if out[g]]
 #|
 #|    def _title(self):
@@ -6407,18 +6633,25 @@ if __name__ == "__main__":
 #|        rest = "Then, " + listed(rest) + "." if rest else ""
 #|        if self.open:
 #|            t = self.open[0]["title"]
-#|            return "Do not sign: %s open" % ("1 bug is" if len(self.open) == 1 else "%d bugs are" % len(self.open)), \
+#|            return "blocked", "Do not sign: %s open" % ("1 bug is" if len(self.open) == 1 else "%d bugs are" % len(self.open)), \
 #|                [t + "."] + (["And %d more." % (len(self.open) - 1)] if len(self.open) > 1 else []) + ([rest] if rest else [])
 #|        if self.strange:
-#|            return "Do not sign: %s without an explanation" % "1 kind of failure" if len(self.strange) == 1 else "%d kinds of failure" % len(self.strange), \
-#|                [(self.strange[0][1][0] or "")[:160]] + ([rest] if rest else [])
+#|            title = "Do not sign: %s of failure without an explanation" % times(len(self.strange), "kind")
+#|            return "blocked", title, [(self.strange[0][1][0] or "")[:160]] + ([rest] if rest else [])
+#|        if self.runs["none"]:
+#|            title = "Not ready: %s without a verdict" % times(self.runs["none"], "simulation")
+#|            return "incomplete", title, ["Run argos retry to replay the simulations without a verdict."] + ([rest] if rest else [])
 #|        if not c.rq.all:
-#|            return "Nothing is verified yet: the specification must be read first", ["The agents turn it into requirements, and you accept them before any check is written."]
+#|            return "incomplete", "Nothing is verified yet: the specification must be read first", [
+#|                "The agents turn it into requirements, and you accept them before any check is written."]
 #|        if not c.st.runs:
-#|            return "Nothing is proven yet on this version", ["The design or the test bench changed, or no regression has run. Older results do not count any more."]
+#|            return "incomplete", "Nothing is proven yet on this version", [
+#|                "The design or the test bench changed, or no regression has run. Older results do not count any more."]
 #|        if bad:
-#|            return "Not ready: %d of %d proofs are missing" % (len(bad), len(self.proof)), [rest or "See what is left below."]
-#|        return "Ready for your signature", ["All the evidence that this flow can give is there, on this version. Nobody can prove that no bug is left: read what the evidence does not say."]
+#|            title = "Not ready: %d of %d proofs are missing" % (len(bad), len(self.proof))
+#|            return "incomplete", title, [rest or "See what is left below."]
+#|        return "ready", "Ready for your signature", [
+#|            "All the evidence that this flow can give is there, on this version. Nobody can prove that no bug is left: read what the evidence does not say."]
 #|
 #|    def _holds(self):
 #|        c, x, F, out = self.case, self.cross, self.faults, []
@@ -6480,27 +6713,47 @@ if __name__ == "__main__":
 #|        out += ["", "%s, design and test bench %s. Computed by Argos, no figure was typed." % (today(), self.case.st.stamp[:10])]
 #|        return "\n".join(out) + "\n"
 #|
+#|    def simulations(self):
+#|        """Stable order within a report so CI diagnostics link to the same run in HTML."""
+#|        st = self.case.st
+#|        for index, (key, r) in enumerate(sorted(st.runs.items()), 1):
+#|            test, seed, extra = st.split(key)
+#|            sig = r.get("sig")
+#|            yield {"test": test, "seed": seed, "args": extra, "status": r["status"], "cycles": r.get("cycles", 0),
+#|                   "message": r.get("msg") or r.get("why") or "", "signature": sig,
+#|                   "bug": self.signatures[sig][2] if sig in self.signatures else None,
+#|                   "replay": "python3 -m " + st.replay(key), "report": "index.html#run-%d" % index}
+#|
+#|    def as_dict(self):
+#|        bugs = [{"id": b["id"], "title": b["title"], "status": b["status"], "requirement": b["req"],
+#|                 "masked": bool(b.get("masked")), "replay": replay(b), "report": "index.html#" + b["id"]} for b in self.open]
+#|        return {"name": self.cfg.name, "date": today(), "title": self.title, "why": self.why, "holds": self.holds,
+#|                "proof": self.proof, "left": self.left, "ready": self.ready, "verdict": self.verdict,
+#|                "stamp": self.case.st.stamp, "counts": self.runs, "open_bugs": bugs,
+#|                "problems": [r for r in self.simulations() if r["status"] != "pass"]}
+#|
 #|    def junit(self):
-#|        """For Jenkins: one case for each simulation of this version, and one failure for each bug that is open. Without it the
-#|        build would be green while a bug is hidden by a temporary correction."""
-#|        runs, st = self.case.st.runs, self.case.st
-#|        bad = [k for k, r in runs.items() if r["status"] in ("fail", "hang")]
-#|        out = ['<?xml version="1.0" encoding="UTF-8"?>',
-#|               '<testsuite name=%s tests="%d" failures="%d" errors="%d">' % (quoteattr("argos." + self.cfg.name), len(runs) + len(self.open), len(bad) + len(self.open),
-#|                                                                            len([1 for r in runs.values() if r["status"] == "none"]))]
+#|        """Keep open bugs visible even when a temporary correction lets every simulation pass."""
+#|        suite = ET.Element("testsuite", name="argos." + self.cfg.name, tests=str(sum(self.runs.values()) + len(self.open)),
+#|                           failures=str(self.runs["fail"] + self.runs["hang"] + len(self.open)), errors=str(self.runs["none"]))
 #|        for b in self.open:
-#|            out += ["  <testcase classname=%s name=%s>" % (quoteattr(self.cfg.name + ".bugs"), quoteattr("%s %s" % (b["id"], b["title"]))),
-#|                    "    <failure message=%s>%s</failure>" % (quoteattr(seen(b)), escape(ticket(self.cfg, b, self.case.rq.all, self.case.cr.events))), "  </testcase>"]
-#|        for k, r in sorted(runs.items()):
-#|            test, seed, extra = st.split(k)
-#|            head = '  <testcase classname=%s name=%s' % (quoteattr("%s.%s" % (self.cfg.name, test)), quoteattr("seed %s%s" % (seed, " aimed" if extra else "")))
-#|            if r["status"] == "pass":
-#|                out.append(head + "/>")
-#|            else:
-#|                tag = "error" if r["status"] == "none" else "failure"
-#|                out += [head + ">", "    <%s message=%s>%s</%s>" % (tag, quoteattr((r.get("msg") or r.get("why") or r["status"])[:200]),
-#|                                                                       escape("%s\n%s" % (r.get("sig") or "", st.replay(k))), tag), "  </testcase>"]
-#|        return "\n".join(out + ["</testsuite>"]) + "\n"
+#|            case = ET.SubElement(suite, "testcase", classname=self.cfg.name + ".bugs", name=b["id"] + " " + b["title"])
+#|            failure = ET.SubElement(case, "failure", message=seen(b))
+#|            failure.text = ticket(self.cfg, b, self.case.rq.all, self.case.cr.events) + "\nindex.html#" + b["id"]
+#|        for run in self.simulations():
+#|            name = "seed " + run["seed"]
+#|            if run["args"]:
+#|                name += " " + run["args"]
+#|            case = ET.SubElement(suite, "testcase", classname=self.cfg.name + "." + run["test"], name=name)
+#|            if run["status"] != "pass":
+#|                tag = "error" if run["status"] == "none" else "failure"
+#|                message = run["message"] or run["status"]
+#|                problem = ET.SubElement(case, tag, message=message[:200], type=run["signature"] or run["status"])
+#|                problem.text = "\n".join(filter(None, [run["signature"], run["bug"], message, run["replay"], run["report"]]))
+#|        # Simulator output can contain terminal control characters forbidden in XML 1.0.
+#|        xml = ET.tostring(suite, encoding="unicode")
+#|        xml = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff]", "\ufffd", xml)
+#|        return '<?xml version="1.0" encoding="UTF-8"?>\n' + xml + "\n"
 #|
 #|
 #|def why(cfg, ident):
@@ -6528,8 +6781,7 @@ if __name__ == "__main__":
 #|def write(cfg, d, s):
 #|    """The files that go with the page."""
 #|    for name, text in (("summary.md", s.markdown()), ("junit.xml", s.junit()),
-#|                       ("result.json", json.dumps({"name": cfg.name, "date": today(), "title": s.title, "why": s.why, "holds": s.holds, "proof": s.proof,
-#|                                                   "left": s.left, "ready": s.title.startswith("Ready")}, indent=1, ensure_ascii=False) + "\n")):
+#|                       ("result.json", json.dumps(s.as_dict(), indent=1, ensure_ascii=False) + "\n")):
 #|        with open(os.path.join(d, name), "w", encoding="utf-8") as f:
 #|            f.write(text)
 #=== argos/sabotage.py
@@ -7029,6 +7281,16 @@ if __name__ == "__main__":
 #|                   r"No space left on device|Stale file handle|Cannot allocate memory", re.I)
 #|
 #|
+#|def run_name(test, seed, extra):
+#|    """Keep distinct arguments apart even for the same test and seed."""
+#|    name = "%s.%s" % (test, seed)
+#|    if os.path.basename(name) != name or name in (".", ".."):
+#|        raise Stop("invalid simulation name: %s" % name)
+#|    if extra:
+#|        name += "." + hashlib.sha256(extra.encode()).hexdigest()[:16]
+#|    return name
+#|
+#|
 #|class Run(object):
 #|    """What one simulation showed. status: pass, fail, hang or none (no verdict: it proves nothing)."""
 #|
@@ -7054,20 +7316,30 @@ if __name__ == "__main__":
 #|    """The file written by argos::finish(). None if it is missing or incomplete."""
 #|    if not os.path.exists(path):
 #|        return None
-#|    ev, end = {k: [] for k in "CXSTRGA"}, False
+#|    widths = {"C": 4, "X": 2, "S": 2, "T": 2, "R": 3, "G": 3, "A": 2, "N": 1}
+#|    ev = {k: [] for k in widths}
 #|    ev["N"] = 0
 #|    with open(path, errors="replace") as f:
-#|        for l in f:
-#|            l = l.rstrip("\n")
-#|            if l == "END":
-#|                end = True
-#|            elif l[:1] in ev and l[1:2] == " ":
-#|                if l[0] == "N":
-#|                    ev["N"] = int(l[2:])
-#|                else:
-#|                    p = l[2:].split("|")
-#|                    ev[l[0]].append(p)
-#|    return ev if end else None
+#|        for line in f:
+#|            line = line.rstrip()
+#|            if line == "END":
+#|                return ev
+#|            kind, _, value = line.partition(" ")
+#|            if kind not in widths:
+#|                continue
+#|            fields = value.split("|")
+#|            if len(fields) != widths[kind]:
+#|                return None
+#|            counters = fields[-2:] if kind == "C" else fields[-1:]
+#|            if not all(n.isdecimal() and len(n) <= 20 for n in counters):
+#|                return None
+#|            if kind in ("R", "X") and not re.fullmatch(r"[^=>:]+(?:=[^=>:]+|>[^=>:]+:[^=>:]+)", fields[-2]):
+#|                return None
+#|            if kind == "N":
+#|                ev["N"] = int(value)
+#|            else:
+#|                ev[kind].append(fields)
+#|    return None
 #|
 #|
 #|def verdict(d, code, need_evidence=True):
@@ -7119,7 +7391,7 @@ if __name__ == "__main__":
 #|        r.why = "no UVM summary: the test did not reach its end"
 #|        return r
 #|    if need_evidence and ev is None:
-#|        r.why = "no evidence file: call argos::finish() in the report_phase of the base test"
+#|        r.why = "missing or incomplete evidence file: call argos::finish() in the report_phase of the base test"
 #|        return r
 #|    if need_evidence and not sum(a for a, _ in r.checks.values()):
 #|        r.why = "the test ended without a single check"
@@ -7297,14 +7569,24 @@ if __name__ == "__main__":
 #|
 #|    def run(self, name, runs, label="run", keep=True, typical_s=None, limit=None):
 #|        """runs: list of (directory, test, seed, extra arguments). Returns Run objects in the same order."""
-#|        jobs = []
+#|        jobs, positions, out = [], [], []
 #|        for d, test, seed, extra in runs:
 #|            if os.path.isdir(d):
 #|                shutil.rmtree(d)
 #|            os.makedirs(d)
+#|            # The UVM driver silently falls back to random traffic if its target file is absent.
+#|            target = re.search(r"(?:^|\s)\+ARGOS_WANT=\{ledger\}/(aims/\S+)", extra)
+#|            if target and not os.path.isfile(os.path.join(self.cfg.ledger, target.group(1))):
+#|                missing = Run(d)
+#|                missing.why = "missing crossing target: restore " + target.group(1) + " in the ledger"
+#|                out.append(missing)
+#|                continue
 #|            jobs.append((d, self.command(name, d, test, seed, extra)))
+#|            positions.append(len(out))
+#|            out.append(None)
 #|        codes = self.farm.run(jobs, label, limit or self.limit, typical_s)
-#|        out = [verdict(d, c, self.need_evidence) for (d, _), c in zip(jobs, codes)]
+#|        for pos, (d, _), code in zip(positions, jobs, codes):
+#|            out[pos] = verdict(d, code, self.need_evidence)
 #|        if not keep:
 #|            for r in out:
 #|                if r.status != "none":
@@ -7507,7 +7789,8 @@ if __name__ == "__main__":
 #|| the full page | `python3 -m argos report`, then give the path as a link and say that it opens in a browser |
 #|| what is linked to a requirement, a test, a checker or a mutation | `python3 -m argos report`, then the page with `#trace?req=REQ-012`, `#trace?test=<test>`, `#trace?chk=<checker>` or `#trace?mut=<fault>` at the end of its address |
 #|| something for a mail, a meeting, Jenkins | `python3 -m argos report`, then read `summary.md` next to the page |
-#|| what failed | `python3 -m argos triage` |
+#|| what failed | `python3 -m argos triage`. For the details, run `python3 -m argos report` and link to `index.html#tests?status=problem`. Use the matching entry in `result.json` under `problems` for the exact replay command and link. |
+#|| how to require readiness in CI | `python3 -m argos report --require-ready` writes all four files, then exits 1 if signature is blocked or evidence is incomplete. Read `verdict`, `counts` and `open_bugs` in the new `result.json`. |
 #|| what to do now | `python3 -m argos next` |
 #|
 #|## How to say it
@@ -9054,12 +9337,13 @@ if __name__ == "__main__":
 #|"""What has been shown on the current version of the design and of the environment. Any change starts from zero."""
 #|import json
 #|import os
+#|import shlex
 #|import time
 #|
 #|from . import links
 #|from .cfg import Stop
 #|from .ledger import Ledger, today
-#|from .sim import Sim, read_evidence
+#|from .sim import Sim, read_evidence, run_name
 #|from .timing import Aims, Evidence
 #|
 #|
@@ -9086,7 +9370,8 @@ if __name__ == "__main__":
 #|
 #|    def add(self, test, seed, run, extra=""):
 #|        key = "%s/%s%s" % (test, seed, " " + extra if extra else "")
-#|        if key in self.runs:
+#|        # A lost job has no evidence. Let an exact retry supply its first verdict.
+#|        if key in self.runs and self.runs[key]["status"] != "none":
 #|            return
 #|        self.runs[key] = dict(run.short(), cycles=run.cycles, pins=run.pins)
 #|        if run.status == "pass":                                 # a failing run proves nothing about the rest
@@ -9104,7 +9389,14 @@ if __name__ == "__main__":
 #|    @classmethod
 #|    def replay(cls, key):
 #|        test, seed, extra = cls.split(key)
-#|        return "argos run %s --seed %s%s" % (test, seed, ' --args "%s"' % extra if extra else "")
+#|        return cls.run_command(test, seed, extra)
+#|
+#|    @staticmethod
+#|    def run_command(test, seed, extra=""):
+#|        command = "argos run %s --seed %s" % (shlex.quote(test), seed)
+#|        if extra:
+#|            command += " --args=" + shlex.quote(extra)
+#|        return command
 #|
 #|    def pool(self):
 #|        """The runs that passed on this version: [(test, seed, extra, pins)], one of each test in turn, then the longer
@@ -9144,6 +9436,27 @@ if __name__ == "__main__":
 #|                out.setdefault(r["sig"], [r["msg"], [], bugs.get(r["sig"])])[1].append(k)
 #|        return out
 #|
+#|    def _batch(self, runs, label):
+#|        base = os.path.join(self.cfg.work, label)
+#|        jobs = [(os.path.join(base, run_name(*run)),) + run for run in runs]
+#|        self.sim.build_or_stop("plain")
+#|        started = time.time()
+#|        got = self.sim.run("plain", jobs, label)
+#|        counts = {"pass": 0, "fail": 0, "hang": 0, "none": 0}
+#|        for (test, seed, extra), result in zip(runs, got):
+#|            self.add(test, seed, result, extra)
+#|            counts[result.status] += 1
+#|        self.save()
+#|        return got, counts, int(time.time() - started)
+#|
+#|    def retry(self):
+#|        """Replay only the unresolved runs of this version, preserving seeds and arguments."""
+#|        runs = [self.split(key) for key, run in sorted(self.runs.items()) if run["status"] == "none"]
+#|        if not runs:
+#|            return
+#|        _, counts, _ = self._batch(runs, "retry")
+#|        return counts
+#|
 #|    def regress(self, scale=1.0, only=None):
 #|        """All the tests with new seeds, the runs that aim at rare crossings, and the test of every past bug."""
 #|        tests, runs = self.cfg.tests(), []
@@ -9158,21 +9471,13 @@ if __name__ == "__main__":
 #|            if b["status"] == "fixed" or b.get("masked"):
 #|                runs.append((b["test"], b["seed"], b.get("extra", "")))
 #|        runs = sorted(set(runs))
-#|        self.sim.build_or_stop("plain")
-#|        base = os.path.join(self.cfg.work, "regress")
-#|        t0 = time.time()
-#|        got = self.sim.run("plain", [(os.path.join(base, "%s.%s%s" % (t, s, ".x" if x else "")), t, s, x) for t, s, x in runs],
-#|                           "regression")
-#|        for (t, s, x), r in zip(runs, got):
-#|            self.add(t, s, r, x)
-#|        self.save()
-#|        c = {"pass": 0, "fail": 0, "hang": 0, "none": 0}
-#|        for r in got:
-#|            c[r.status] += 1
+#|        if not runs:
+#|            raise Stop("no tests selected for regression: check [tests] and --test")
+#|        got, c, seconds = self._batch(runs, "regress")
 #|        self.led.add("history", {"what": "regression", "date": today(), "time": int(time.time()), "runs": len(got),
 #|                                 "pass": c["pass"], "fail": c["fail"] + c["hang"], "none": c["none"],
 #|                                 "signatures": len(set(r.sig for r in got if r.sig)), "cycles": sum(r.cycles for r in got),
-#|                                 "seconds": int(time.time() - t0), "stamp": self.stamp[:10]})
+#|                                 "seconds": seconds, "stamp": self.stamp[:10]})
 #|        return got, runs, c
 #=== argos/sv/argos_mut_pkg.sv
 #|// Support for injected faults. Compiled before the design, simulation only.
@@ -10875,6 +11180,11 @@ if __name__ == "__main__":
 #|            text = " ".join(strings(args))
 #|            for f in re.findall(r"\*\*\* (?:Update|Add|Delete) File: (.+)", text):
 #|                got.append(("patch", f if os.path.isabs(f) else os.path.join(cwd, f)))
+#|            if self.role == "second-reader":
+#|                paths = [os.path.realpath(p) for _, p in got]
+#|                if not paths or any(os.path.dirname(p) != os.path.realpath(self.cfg.root) or os.path.exists(p) or
+#|                                    not re.fullmatch(r"argos-answers-\d+\.json", os.path.basename(p)) for p in paths):
+#|                    return "the second reader can only create a new argos-answers-<number>.json in the project root"
 #|            for _, p in got:
 #|                if self.inside(p, self.never_write):
 #|                    return self.reason(p, "write")
@@ -15609,6 +15919,12 @@ if __name__ == "__main__":
 #|        self.assertEqual(self.run_with(self.GOOD, evidence="N 10\nEND\n").status, "none")             # no check
 #|        self.assertEqual(self.run_with(self.GOOD, code=None).status, "none")
 #|
+#|    def test_interrupted_evidence(self):
+#|        for line in ("N ", "N x", "C REQ|CHK|3", "X broken|1", "G REQ|mode=1|x"):
+#|            evidence = "C REQ|CHK|1|0\n" + line + "\nEND\n"
+#|            self.assertEqual(self.run_with(self.GOOD, evidence=evidence).status, "none", line)
+#|        self.assertEqual(self.run_with("started\n", 124, evidence="N ").status, "hang")
+#|
 #|    def test_failures(self):
 #|        cases = [
 #|            ("UVM_ERROR ./tb/env.svh(12) @ 1200: uvm_test_top.env.scbd [CHK_DATA] [REQ-004] got 12, expected 13\n" + self.GOOD, "fail", "CHK_DATA"),
@@ -15688,6 +16004,13 @@ if __name__ == "__main__":
 #|        self.assertFalse(self.judge("oracle", "Bash", command="python3 -m argos hunt close HUNT-001 2 --why 'check added'"))
 #|        self.assertTrue(self.judge("second-reader", "Bash", command="python3 -m argos req show REQ-001"))
 #|        self.assertFalse(self.judge("second-reader", "Bash", command="python3 -m argos req quiz"))
+#|
+#|    def test_second_reader_answer_file(self):
+#|        self.assertIsNone(self.judge("second-reader", "Write", file_path="argos-answers-1.json"))
+#|        for path in ("argos.cfg", "rtl/argos-answers-1.json", "argos_data/requirements.jsonl", "answers.py"):
+#|            self.assertTrue(self.judge("second-reader", "Write", file_path=path))
+#|        open(os.path.join(self.d, "argos-answers-1.json"), "w").close()
+#|        self.assertTrue(self.judge("second-reader", "Write", file_path="argos-answers-1.json"))
 #|
 #|    def test_others(self):
 #|        self.assertFalse(self.judge("hunter", "Read", file_path="rtl/m.sv"))
@@ -16002,6 +16325,91 @@ if __name__ == "__main__":
 #|        self.assertEqual((x.get("tests"), x.get("failures"), x.get("errors")), ("4", "2", "1"))
 #|        self.assertEqual(len(x.findall("testcase/failure")), 2)
 #|
+#|    def test_report_for_ci(self):
+#|        import shlex
+#|        import xml.etree.ElementTree as et
+#|        from argos.cli import main
+#|        from argos.state import State
+#|        c = self.cfg()
+#|        st = State(c)
+#|        ledger.Ledger(c).save("bugs", [self.BUG])
+#|        for status, extra in (("fail", "+MODE=1 +TEXT='a b'"), ("hang", "+MODE=2"), ("none", "")):
+#|            run = sim.Run(self.d)
+#|            run.status = status
+#|            if status == "none":
+#|                run.why = "job lost"
+#|            else:
+#|                run.sig = "CHK-1" if status == "fail" else "HANG"
+#|                run.msg = "fault <1> & \x1b[31mred"
+#|            st.add("t1", 7, run, extra)
+#|        st.save()
+#|        args = ["-c", c.path, "report"]
+#|        with self.assertRaises(SystemExit) as stopped:
+#|            main(args + ["--require-ready"])
+#|        self.assertEqual(stopped.exception.code, 1)
+#|        folder = os.path.join(c.work, "report")
+#|        with open(os.path.join(folder, "result.json")) as f:
+#|            data = json.load(f)
+#|        self.assertEqual((data["verdict"], data["ready"], data["stamp"]), ("blocked", False, st.stamp))
+#|        self.assertEqual(data["counts"], {"pass": 0, "fail": 1, "hang": 1, "none": 1})
+#|        self.assertTrue(data["open_bugs"][0]["masked"])
+#|        self.assertEqual([r["bug"] for r in data["problems"]], [None, "BUG-001", None])
+#|        suite = et.parse(os.path.join(folder, "junit.xml"))
+#|        cases = suite.findall("testcase[@classname='t.t1']")
+#|        self.assertEqual(len(set(x.get("name") for x in cases)), 3)
+#|        html = open(os.path.join(folder, "index.html"), encoding="utf-8").read()
+#|        for case, run in zip(cases, data["problems"]):
+#|            error = case.find("error" if run["status"] == "none" else "failure")
+#|            self.assertIn(run["report"], html)
+#|            self.assertIn(run["report"], error.text)
+#|            self.assertIn(run["replay"], error.text)
+#|            if run["args"]:
+#|                self.assertEqual(shlex.split(run["replay"])[-1], "--args=" + run["args"])
+#|        main(args)  # Ordinary report generation still succeeds with an open bug.
+#|
+#|    def test_require_ready(self):
+#|        from unittest.mock import patch
+#|        from argos.cli import main
+#|        from argos.result import Result
+#|        c = self.cfg()
+#|        spec.Spec(c).load(os.path.join(self.d, "spec/s.md"))
+#|        req.Requirements(c).add([dict(Person.REQ)])
+#|        args = ["-c", c.path, "report", "--require-ready"]
+#|        # Isolate the simulation gate from the eight proof checks.
+#|        with patch.object(Result, "_proof", return_value=[]):
+#|            self.runs(c, s1="pass", s2="none")
+#|            with self.assertRaises(SystemExit) as stopped:
+#|                main(args)
+#|            self.assertEqual(stopped.exception.code, 1)
+#|            self.runs(c, s1="pass", s2="pass")
+#|            main(args)
+#|            with open(os.path.join(c.work, "report", "result.json")) as f:
+#|                data = json.load(f)
+#|            self.assertEqual((data["verdict"], data["ready"]), ("ready", True))
+#|
+#|    def test_retry_missing_verdict(self):
+#|        from argos.result import Result
+#|        from argos.state import State
+#|        c = self.cfg()
+#|        st = State(c)
+#|        run = sim.Run(os.path.join(self.d, "run"))
+#|        run.why = "the job was lost"
+#|        st.add("t1", 7, run)
+#|        st.save()
+#|        result = Result(c)
+#|        self.assertEqual(result.verdict, "incomplete")
+#|        self.assertIn("without a verdict", result.title)
+#|        self.assertEqual(result.as_dict()["problems"][0]["message"], run.why)
+#|        self.evidence(run.dir, ["REQ-001"])
+#|        passed = sim.Run(run.dir)
+#|        passed.status = "pass"
+#|        st.add("t1", 7, passed)
+#|        st.add("t1", 7, passed)
+#|        st.add("t1", 7, run)
+#|        st.save()
+#|        self.assertEqual(State(c).ev.runs, 1)
+#|        self.assertEqual(Result(c).as_dict()["problems"], [])
+#|
 #|    def test_ticket(self):
 #|        from argos.result import lanes, moment, ticket
 #|        self.assertEqual(moment(self.BUG), (20, ["start", "stop"]))
@@ -16075,6 +16483,122 @@ if __name__ == "__main__":
 #|        self.assertEqual(sim.Sim(self.cfg(), True).prepare("plain")[1], a)
 #|        self.assertNotEqual(sim.Sim(self.cfg(rtl=RTL.replace("a && !b", "a")), True).prepare("plain")[1], a)
 #|        self.assertNotEqual(first, self.d)
+#|
+#|
+#|class Recovery(Tmp):
+#|    def test_retry_only_unresolved(self):
+#|        from argos.cli import main
+#|        from argos.plan import tasks
+#|        from argos.state import State
+#|        c = self.cfg()
+#|        # Run through the local farm with two variants of one seed and a missing target file.
+#|        script = os.path.join(self.d, "simulate.sh")
+#|        with open(script, "w") as f:
+#|            f.write('echo "$@" > arguments\n'
+#|                    'echo "UVM_ERROR : 0"\necho "UVM_FATAL : 0"\n'
+#|                    'echo "C REQ-001|CHK|3|0" > evidence.txt\necho "N 10" >> evidence.txt\necho END >> evidence.txt\n')
+#|        text = open(c.path).read().replace("run=true", "run=sh %s {seed} {args}" % script)
+#|        open(c.path, "w").write(text)
+#|        st = State(c)
+#|        for extra in ("+MODE=1", "+MODE=2", timing.Aims.arg("A123")):
+#|            st.add("t1", 7, sim.Run(self.d), extra)
+#|        failure = sim.Run(self.d)
+#|        failure.status, failure.sig = "fail", "CHK"
+#|        st.add("t1", 8, failure)
+#|        st.save()
+#|        self.assertIn(["argos retry"], [t.todo for t in tasks(c)])
+#|        args = ["-q", "-c", c.path, "retry"]
+#|        with self.assertRaises(SystemExit) as stopped:
+#|            main(args)
+#|        self.assertEqual(stopped.exception.code, 1)
+#|        st = State(c)
+#|        self.assertEqual(st.count(), {"pass": 2, "fail": 1, "hang": 0, "none": 1})
+#|        self.assertIn("A123.txt", st.runs["t1/7 " + timing.Aims.arg("A123")]["why"])
+#|        for extra in ("+MODE=1", "+MODE=2"):
+#|            path = os.path.join(c.work, "retry", sim.run_name("t1", 7, extra), "arguments")
+#|            words = open(path).read().split()
+#|            self.assertEqual((words[0], words[-1]), ("7", extra))
+#|        os.makedirs(os.path.join(c.ledger, "aims"), exist_ok=True)
+#|        open(os.path.join(c.ledger, "aims/A123.txt"), "w").write("push=flush\n")
+#|        main(args)
+#|        main(args)
+#|        st = State(c)
+#|        self.assertEqual((st.ev.runs, st.ev.cycles, st.links["t1"]["runs"]), (3, 30, 3))
+#|        self.assertEqual(st.runs["t1/8"]["status"], "fail")
+#|        self.assertNotIn(["argos retry"], [t.todo for t in tasks(c)])
+#|        self.assertEqual(st.led.load("history"), [])
+#|
+#|    def test_lost_crossing_keeps_target(self):
+#|        from argos.cli import main
+#|        from argos.state import State
+#|        c = self.cfg("[crossings]\ntest=t1\nruns=1\n")
+#|        ledger.Ledger(c).save_events({"events": {"push": {"says": "push"}}})
+#|        with self.assertRaises(SystemExit) as stopped:
+#|            main(["-q", "-c", c.path, "cross", "go"])
+#|        self.assertEqual(stopped.exception.code, 1)
+#|        st = State(c)
+#|        key, = st.runs
+#|        self.assertEqual(st.runs[key]["status"], "none")
+#|        target = st.split(key)[2].split("=", 1)[1].replace("{ledger}", c.ledger)
+#|        self.assertIn("push>push:1", open(target).read())
+#|        self.assertEqual(st.led.load("aims"), [])
+#|
+#|    def test_exam_waits_for_questions_and_missing_runs(self):
+#|        from argos.cli import main
+#|        from argos.plan import tasks
+#|        from argos.state import State
+#|        c = self.cfg()
+#|        led = ledger.Ledger(c)
+#|        led.add("questions", {"id": "Q-001", "status": "open"})
+#|        args = ["-c", c.path, "exam"]
+#|        self.assertIn(["argos decide questions"], [t.todo for t in tasks(c)])
+#|        with self.assertRaisesRegex(Stop, "decide questions"):
+#|            main(args)
+#|        led.update("questions", "Q-001", status="answered")
+#|        with self.assertRaisesRegex(Stop, "positive"):
+#|            main(args + ["-n", "0"])
+#|        st = State(c)
+#|        st.add("t1", 7, sim.Run(self.d))
+#|        st.save()
+#|        with self.assertRaisesRegex(Stop, "argos retry"):
+#|            main(args)
+#|        self.assertEqual(led.load("exams"), [])
+#|
+#|    def test_exam_needs_measured_faults(self):
+#|        from unittest.mock import patch
+#|        from argos.campaign import Campaign
+#|        from argos.state import State
+#|        c = self.cfg()
+#|        campaign = Campaign(c)
+#|        stamp = State(c).stamp
+#|        campaign.led.add("exams", {"id": "EXAM-001", "n": 0, "stamp": stamp})
+#|        with patch.object(campaign, "measure", return_value=([], [], 0)):
+#|            with self.assertRaisesRegex(Stop, "no fault produced"):
+#|                campaign.exam(1)
+#|        self.assertEqual(campaign.led.completed_exams(), [])
+#|        fault = campaign.pool()[0][0]
+#|        rows = [{"key": fault.key, "kind": fault.kind, "status": "detected"}]
+#|        with patch.object(campaign, "measure", return_value=(rows, [], 1)):
+#|            exam, _ = campaign.exam(100)
+#|        self.assertEqual((exam["stamp"], exam["n"], exam["detected"]), (stamp, 1, 1))
+#|        self.assertEqual(campaign.led.completed_exams(), [exam])
+#|
+#|    def test_second_reader_gets_quiz(self):
+#|        from argos.plan import tasks
+#|        c = self.cfg()
+#|        spec.Spec(c).load(os.path.join(self.d, "spec/s.md"))
+#|        rq = req.Requirements(c)
+#|        rq.add([dict(Person.REQ, example={"when": "8 cycles later", "then": {"busy": 0}})])
+#|        for doc, _, unit in rq.gaps()[0]:
+#|            rq.aside(doc + ":" + unit["id"], "outside this example")
+#|        self.assertEqual([t.who for t in tasks(c) if "argos req quiz" in t.todo], ["second-reader"])
+#|
+#|    def test_empty_regression(self):
+#|        from argos.state import State
+#|        st = State(self.cfg())
+#|        with self.assertRaisesRegex(Stop, "no tests selected"):
+#|            st.regress(only=["unknown"])
+#|        self.assertEqual(st.led.load("history"), [])
 #|
 #|
 #|class Start(Tmp):

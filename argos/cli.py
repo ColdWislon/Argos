@@ -19,7 +19,7 @@ HELP = """Argos: agents look for bugs, scripts keep the evidence, humans decide.
   next                       what to do now, and which agent should do it
   status                     can it be signed, what is left and for whom, what was proven
   why <REQ>                  the evidence for one requirement, step by step
-  report                     the page (work/report/index.html), with summary.md for a mail and junit.xml for Jenkins
+  report [--require-ready]   write HTML, Markdown, JUnit and JSON. With the flag, exit 1 unless ready for signature
 
 Specification
   spec import [<file> --as <document>] | diff | show <clause> | search <text>
@@ -38,6 +38,7 @@ Simulation (Xcelium or Verilator, on LSF or on this machine)
   run <test> --seed <n> [--count <n>] [--fault <F>] [--args "+X=1"] [--aim "push=flush push>flush:1"]
   regress [--scale 0.5]      all the tests with new seeds, the runs that aim at rare crossings, the test of every past bug
   cross go | list [missing|thin|wrong|<event>]   crossings of events in time
+  retry                      rerun only simulations without a verdict, with their original seeds and arguments
   triage                     the failures of this version, grouped by signature
   bg <command ..>            run a long command in the background, then:  wait [--minutes 8] | stop
 
@@ -416,10 +417,16 @@ def c_run(cfg, a):
 def c_regress(cfg, a):
     from .state import State
     st = State(cfg, a.quiet)
-    got, runs, c = st.regress(a.scale, a.test)
-    say("%d runs: %d pass, %d fail, %d hang, %d without verdict" % (len(got), c["pass"], c["fail"], c["hang"], c["none"]))
+    if a.cmd == "retry":
+        c = st.retry()
+        if c is None:
+            return say("No simulations without a verdict on this version.")
+    else:
+        _, _, c = st.regress(a.scale, a.test)
+    total = sum(c.values())
+    say("%d run(s): %d pass, %d fail, %d hang, %d without verdict" % (total, c["pass"], c["fail"], c["hang"], c["none"]))
     c_triage(cfg, a, st)
-    if c["pass"] != len(got):
+    if c["pass"] != total:
         sys.exit(1)
 
 
@@ -432,7 +439,8 @@ def c_triage(cfg, a, st=None):
             "      " + State.replay(runs[0]))
     none = [k for k, r in st.runs.items() if r["status"] == "none"]
     if none:
-        say("  no verdict for %d run(s), for example %s: %s" % (len(none), none[0], st.runs[none[0]]["why"]))
+        say("  no verdict for %d run(s), for example %s: %s" % (len(none), none[0], st.runs[none[0]]["why"]),
+            "      " + State.replay(none[0]), "  retry all simulations without a verdict: argos retry")
     if not sig and not none:
         say("  no failure on this version (%d runs)" % len(st.runs))
 
@@ -448,6 +456,7 @@ def c_cross(cfg, a):
     if a.what == "go":
         test, aims = cfg.get("crossings", "test"), Aims(cfg)
         n, before, missed, tried = a.count or cfg.num("crossings", "runs", 8), c, {}, 0
+        noop = set()
         st.sim.build_or_stop("plain")
         for turn in range(cfg.num("crossings", "rounds", 5)):
             want = sorted(k for k, v in t.items() if v in ("missing", "thin") and missed.get(k, 0) < 2 * n)
@@ -460,26 +469,30 @@ def c_cross(cfg, a):
             got = st.sim.run("plain", jobs, "crossings, round %d, %d wanted" % (turn + 1, len(want)))
             for (d, _, s, _x), r in zip(jobs, got):
                 st.add(test, s, r, aims.arg(aim))
-                for m in re.findall(r"\[ARGOS_UNREACHED\] (\S+)", open(os.path.join(d, "run.log"), errors="replace").read()):
+                log = os.path.join(d, "run.log")
+                if not os.path.exists(log):
+                    log = os.path.join(d, "run.out")
+                if not os.path.exists(log):
+                    continue
+                with open(log, errors="replace") as f:
+                    text = f.read()
+                noop.update(re.findall(r"\[ARGOS_NO_OP\] (\S+)", text))
+                for m in re.findall(r"\[ARGOS_UNREACHED\] (\S+)", text):
                     missed[m] = missed.get(m, 0) + 1
             st.save()
             tried, t = tried + n, cr.table(st.ev)
             hit = [k for k in want if st.ev.cells.get(k, 0) > seen.get(k, 0)]
             if hit:
                 aims.keep(aim, test, n, len(want))               # they will be needed again on the next version
-            else:
-                aims.drop(aim)
+            # Even an unsuccessful round needs its target file for replay.
             if any(r.status != "pass" for r in got):
                 break
         if not tried:
             return say("Every possible crossing has been seen at least %d times, in %d runs or more." % (cr.need, cr.need_runs))
         c = count(t)
         say("%d of %d possible crossings before, %d after %d runs" % (before["done"], c["possible"], c["done"], tried))
-        if st.signatures():
+        if st.signatures() or st.count()["none"]:
             c_triage(cfg, a, st)
-        noop = set()
-        for d, _, _, _ in jobs:
-            noop |= set(re.findall(r"\[ARGOS_NO_OP\] (\S+)", open(os.path.join(d, "run.log"), errors="replace").read()))
         if noop:
             say("No operation of the environment produces %s: its crossings only happen by chance. Add one." % ", ".join(sorted(noop)))
         never = sorted(k for k, v in t.items() if v in ("missing", "thin") and missed.get(k, 0) >= n)
@@ -487,6 +500,8 @@ def c_cross(cfg, a):
             say("%d never happened whatever the offset. For each one: excluded by the specification (declare it with its"
                 % len(never), "reason in the events file), or an operation is missing in the environment:")
             _cells(never[:60])
+        if any(r.status != "pass" for r in got):
+            sys.exit(1)
         return
     pick = a.args[0] if a.args else "missing"
     if pick in ("missing", "thin", "wrong", "done", "impossible"):
@@ -626,17 +641,8 @@ def c_sabotage(cfg, a):
 
 
 def c_exam(cfg, a):
-    from .approve import GATES, Approvals
-    left = [g for g in GATES if Approvals(cfg).open(g)]
-    if left:
-        raise Stop("a person has not accepted everything yet (%s): argos approve" % ", ".join(left))
     from .campaign import Campaign
-    from .state import State
-    led = Ledger(cfg)
-    e, rows = Campaign(cfg, a.quiet).exam(a.n)
-    ex = led.load("exams")
-    ex[-1]["stamp"] = State(cfg).stamp
-    led.save("exams", ex)
+    e, _ = Campaign(cfg, a.quiet).exam(a.n)
     say("%s: %d of %d faults that nobody had seen are detected (%s)" % (e["id"], e["detected"], e["n"], pct(e["detected"], e["n"])),
         "  with 95 %% confidence, at least %.1f %% of the faults of this kind would be" % (100 * e["at_least"]),
         "  mistakes in time: %d of %d" % tuple(e["temporal"]))
@@ -784,6 +790,8 @@ def c_report(cfg, a):
     out, s = write(cfg)
     say("%s. %s" % (cfg.name, s.title), *["  " + w for w in s.why])
     say("", "written: " + out, "         summary.md for a mail, junit.xml for Jenkins and result.json are next to it")
+    if a.require_ready and not s.ready:
+        sys.exit(1)
 
 
 def c_config(cfg, a):
@@ -917,6 +925,7 @@ def main(argv=None):
     cmd("run", c_run, A("test"), A("--seed", type=int, default=1), A("--count", type=int, default=1), A("--fault"), A("--args", dest="args_"),
         A("--aim"))
     cmd("regress", c_regress, A("--scale", type=float, default=1.0), A("--test", action="append"))
+    cmd("retry", c_regress)
     cmd("triage", c_triage)
     cmd("cross", c_cross, what, rest, n)
     cmd("train", c_train, A("--sample", type=int))
@@ -943,7 +952,7 @@ def main(argv=None):
     cmd("card", c_card, A("item", nargs="?"))
     cmd("heard", c_heard, A("mark"))
     cmd("decide", c_decide, A("item", nargs="?"))
-    cmd("report", c_report)
+    cmd("report", c_report, A("--require-ready", action="store_true", help="exit 1 after writing the report unless ready for signature"))
     cmd("doctor", c_doctor)
     cmd("config", c_config, rest)
     cmd("sources", c_sources, what)

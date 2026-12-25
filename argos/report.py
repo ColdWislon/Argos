@@ -89,10 +89,6 @@ def collect(cfg):
         old.append(snap)
     pool, skipped = Campaign(cfg, True).pool()
     cards, back = decisions(cfg, s)
-    runs = []
-    for k, r in sorted(st.runs.items()):
-        test, seed, extra = st.split(k)
-        runs.append([test, seed, r["status"], r.get("cycles", 0), extra, (r.get("msg") or r.get("why") or "") if r["status"] != "pass" else ""])
     bugs = [dict(b, moment=moment(b)[0], seen=seen(b), replay=replay(b), ticket=ticket(cfg, b, c.rq.all, cr.events),
                  clause=([r["clause"] for r in reqs if r["id"] == b["req"]] or [""])[0]) for b in c.bugs]
     return {
@@ -100,15 +96,15 @@ def collect(cfg):
         "versions": [["Specification", "%s, %s" % (d["source"], d["revision"])] for d in c.rq.spec.docs.values()] +
                     [["Design and test bench", st.stamp[:10]]] + [[x.name, sources.revision(x, cfg.root)] for x in sources.listed(cfg)],
         "title": s.title, "why": s.why, "holds": s.holds, "proof": s.proof, "left": s.left, "groups": result.GROUPS, "summary": s.markdown(),
-        "tone": "good" if s.title.startswith("Ready") else "bad" if s.open or s.strange else "warn",
+        "tone": {"ready": "good", "blocked": "bad", "incomplete": "warn"}[s.verdict],
         "stepnames": result.STEPS, "spec": text_of_the_spec(c.rq), "reqs": reqs,
         "cards": cards, "back": back, "decided": s.decisions - s.decide, "decisions": s.decisions,
         "events": dict((n, v["says"]) for n, v in cr.events.items()), "base": base,
         "cells": {"names": cells, "count": [ev.cells.get(n, 0) for n in cells], "status": [c.table[n][0] for n in cells],
                   "why": [reasons.index(why[n]) if why.get(n) else -1 for n in cells]}, "reasons": reasons,
         "cross": s.cross, "need": [cr.need, cr.need_runs], "states": cr.states, "in_state": states, "moves": sorted(ev.moves.items()),
-        "runs": runs, "counts": s.runs, "cycles": ev.cycles, "checks": sum(j["n"] for j in s.judged),
-        "strange": [{"sig": k, "msg": v[0], "runs": len(v[1]), "bug": v[2], "replay": "python3 -m " + st.replay(v[1][0])} for k, v in st.signatures().items()],
+        "runs": list(s.simulations()), "counts": s.runs, "cycles": ev.cycles, "checks": sum(j["n"] for j in s.judged),
+        "strange": [{"sig": k, "msg": v[0], "runs": len(v[1]), "bug": v[2], "replay": "python3 -m " + st.replay(v[1][0])} for k, v in s.signatures.items()],
         "regressions": [x for x in past if x.get("what") == "regression"][-30:],
         "kinds": kinds, "fault_text": KINDS, "faults": s.faults, "pool": len(pool), "trained": st.trained == "yes",
         "silent": ([x.get("silent") for x in past if x.get("what") == "training"] or [None])[-1],

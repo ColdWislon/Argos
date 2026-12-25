@@ -4,7 +4,7 @@ It answers three questions, in this order: can I sign, what is left and for whom
 import json
 import os
 import re
-from xml.sax.saxutils import escape, quoteattr
+import xml.etree.ElementTree as ET
 
 from .approve import GATES, Approvals
 from .campaign import summary
@@ -13,6 +13,7 @@ from .cfg import Stop, say
 from .hunt import Hunt
 from .ledger import today
 from .plan import tasks
+from .state import State
 from .timing import count
 
 GROUPS = (("designer", "The designer"), ("you", "You"), ("agents", "The agents"), ("machine", "The machine"))
@@ -54,7 +55,7 @@ def seen(b):
 
 
 def replay(b):
-    return "python3 -m argos run %s --seed %s%s" % (b["test"], b["seed"], ' --args "%s"' % b["extra"] if b.get("extra") else "")
+    return "python3 -m " + State.run_command(b["test"], b["seed"], b.get("extra"))
 
 
 def lanes(b, around=10):
@@ -113,10 +114,11 @@ class Result(object):
         self.judged = [c.judge(r) for r in c.rq.all]
         self.cross, self.runs, self.faults = count(c.table), c.st.count(), summary(c.faults)
         self.hunts = Hunt(cfg).coverage()
-        self.exams = c.led.load("exams")
+        self.exams = c.led.completed_exams()
         self.open = [b for b in c.bugs if b["status"] in OPEN_BUG]
         self.questions = [q for q in c.questions if q["status"] == "open"]
-        self.strange = [(s, v) for s, v in c.st.signatures().items() if not v[2]]
+        self.signatures = c.st.signatures()
+        self.strange = [(s, v) for s, v in self.signatures.items() if not v[2]]
         ap = self.ap = Approvals(cfg)
         self.wait = dict((g, len(ap.waiting(g))) for g in GATES)
         self.waiting = set(k for k, _, _ in ap.waiting("requirements"))
@@ -125,8 +127,10 @@ class Result(object):
         self.decide = sum(self.wait.values()) + len(self.questions)
         self.decisions = sum(self.items.values()) + len(c.questions)
         self.proof = self._proof()
+        self.tasks = tasks(cfg, 99, c.st)
         self.left = self._left()
-        self.title, self.why = self._title()
+        self.verdict, self.title, self.why = self._title()
+        self.ready = self.verdict == "ready"
         self.holds = self._holds()
 
     def steps(self, r, j):
@@ -222,12 +226,13 @@ class Result(object):
                                                              listed(["%d %s" % (n[k], TOLD[k][0 if n[k] == 1 else 1]) for k in KINDS if n[k]])),
                                "do": ["argos decide"], "ask": "What waits for me?", "to": "decide"})
         where = {"reader": "spec", "second-reader": "spec", "oracle": "spec", "hunter": "bugs", "skeptic": "bugs", "saboteur": "spec", "stimulus": "timing"}
-        for t in tasks(self.cfg, 99):
+        for t in self.tasks:
             if t.who == "person":
                 continue
             do = [x for x in t.todo if x.startswith("argos ")][:1]
+            target = "tests?status=none" if "argos retry" in do else where.get(t.who, "detection")
             out["machine" if t.who == "script" else "agents"].append(
-                {"text": t.title, "do": do, "who": t.who if t.who != "script" else None, "to": where.get(t.who, "detection")})
+                {"text": t.title, "do": do, "who": t.who if t.who != "script" else None, "to": target})
         return [[g, out[g]] for g, _ in GROUPS if out[g]]
 
     def _title(self):
@@ -243,18 +248,25 @@ class Result(object):
         rest = "Then, " + listed(rest) + "." if rest else ""
         if self.open:
             t = self.open[0]["title"]
-            return "Do not sign: %s open" % ("1 bug is" if len(self.open) == 1 else "%d bugs are" % len(self.open)), \
+            return "blocked", "Do not sign: %s open" % ("1 bug is" if len(self.open) == 1 else "%d bugs are" % len(self.open)), \
                 [t + "."] + (["And %d more." % (len(self.open) - 1)] if len(self.open) > 1 else []) + ([rest] if rest else [])
         if self.strange:
-            return "Do not sign: %s without an explanation" % "1 kind of failure" if len(self.strange) == 1 else "%d kinds of failure" % len(self.strange), \
-                [(self.strange[0][1][0] or "")[:160]] + ([rest] if rest else [])
+            title = "Do not sign: %s of failure without an explanation" % times(len(self.strange), "kind")
+            return "blocked", title, [(self.strange[0][1][0] or "")[:160]] + ([rest] if rest else [])
+        if self.runs["none"]:
+            title = "Not ready: %s without a verdict" % times(self.runs["none"], "simulation")
+            return "incomplete", title, ["Run argos retry to replay the simulations without a verdict."] + ([rest] if rest else [])
         if not c.rq.all:
-            return "Nothing is verified yet: the specification must be read first", ["The agents turn it into requirements, and you accept them before any check is written."]
+            return "incomplete", "Nothing is verified yet: the specification must be read first", [
+                "The agents turn it into requirements, and you accept them before any check is written."]
         if not c.st.runs:
-            return "Nothing is proven yet on this version", ["The design or the test bench changed, or no regression has run. Older results do not count any more."]
+            return "incomplete", "Nothing is proven yet on this version", [
+                "The design or the test bench changed, or no regression has run. Older results do not count any more."]
         if bad:
-            return "Not ready: %d of %d proofs are missing" % (len(bad), len(self.proof)), [rest or "See what is left below."]
-        return "Ready for your signature", ["All the evidence that this flow can give is there, on this version. Nobody can prove that no bug is left: read what the evidence does not say."]
+            title = "Not ready: %d of %d proofs are missing" % (len(bad), len(self.proof))
+            return "incomplete", title, [rest or "See what is left below."]
+        return "ready", "Ready for your signature", [
+            "All the evidence that this flow can give is there, on this version. Nobody can prove that no bug is left: read what the evidence does not say."]
 
     def _holds(self):
         c, x, F, out = self.case, self.cross, self.faults, []
@@ -316,27 +328,47 @@ class Result(object):
         out += ["", "%s, design and test bench %s. Computed by Argos, no figure was typed." % (today(), self.case.st.stamp[:10])]
         return "\n".join(out) + "\n"
 
+    def simulations(self):
+        """Stable order within a report so CI diagnostics link to the same run in HTML."""
+        st = self.case.st
+        for index, (key, r) in enumerate(sorted(st.runs.items()), 1):
+            test, seed, extra = st.split(key)
+            sig = r.get("sig")
+            yield {"test": test, "seed": seed, "args": extra, "status": r["status"], "cycles": r.get("cycles", 0),
+                   "message": r.get("msg") or r.get("why") or "", "signature": sig,
+                   "bug": self.signatures[sig][2] if sig in self.signatures else None,
+                   "replay": "python3 -m " + st.replay(key), "report": "index.html#run-%d" % index}
+
+    def as_dict(self):
+        bugs = [{"id": b["id"], "title": b["title"], "status": b["status"], "requirement": b["req"],
+                 "masked": bool(b.get("masked")), "replay": replay(b), "report": "index.html#" + b["id"]} for b in self.open]
+        return {"name": self.cfg.name, "date": today(), "title": self.title, "why": self.why, "holds": self.holds,
+                "proof": self.proof, "left": self.left, "ready": self.ready, "verdict": self.verdict,
+                "stamp": self.case.st.stamp, "counts": self.runs, "open_bugs": bugs,
+                "problems": [r for r in self.simulations() if r["status"] != "pass"]}
+
     def junit(self):
-        """For Jenkins: one case for each simulation of this version, and one failure for each bug that is open. Without it the
-        build would be green while a bug is hidden by a temporary correction."""
-        runs, st = self.case.st.runs, self.case.st
-        bad = [k for k, r in runs.items() if r["status"] in ("fail", "hang")]
-        out = ['<?xml version="1.0" encoding="UTF-8"?>',
-               '<testsuite name=%s tests="%d" failures="%d" errors="%d">' % (quoteattr("argos." + self.cfg.name), len(runs) + len(self.open), len(bad) + len(self.open),
-                                                                            len([1 for r in runs.values() if r["status"] == "none"]))]
+        """Keep open bugs visible even when a temporary correction lets every simulation pass."""
+        suite = ET.Element("testsuite", name="argos." + self.cfg.name, tests=str(sum(self.runs.values()) + len(self.open)),
+                           failures=str(self.runs["fail"] + self.runs["hang"] + len(self.open)), errors=str(self.runs["none"]))
         for b in self.open:
-            out += ["  <testcase classname=%s name=%s>" % (quoteattr(self.cfg.name + ".bugs"), quoteattr("%s %s" % (b["id"], b["title"]))),
-                    "    <failure message=%s>%s</failure>" % (quoteattr(seen(b)), escape(ticket(self.cfg, b, self.case.rq.all, self.case.cr.events))), "  </testcase>"]
-        for k, r in sorted(runs.items()):
-            test, seed, extra = st.split(k)
-            head = '  <testcase classname=%s name=%s' % (quoteattr("%s.%s" % (self.cfg.name, test)), quoteattr("seed %s%s" % (seed, " aimed" if extra else "")))
-            if r["status"] == "pass":
-                out.append(head + "/>")
-            else:
-                tag = "error" if r["status"] == "none" else "failure"
-                out += [head + ">", "    <%s message=%s>%s</%s>" % (tag, quoteattr((r.get("msg") or r.get("why") or r["status"])[:200]),
-                                                                       escape("%s\n%s" % (r.get("sig") or "", st.replay(k))), tag), "  </testcase>"]
-        return "\n".join(out + ["</testsuite>"]) + "\n"
+            case = ET.SubElement(suite, "testcase", classname=self.cfg.name + ".bugs", name=b["id"] + " " + b["title"])
+            failure = ET.SubElement(case, "failure", message=seen(b))
+            failure.text = ticket(self.cfg, b, self.case.rq.all, self.case.cr.events) + "\nindex.html#" + b["id"]
+        for run in self.simulations():
+            name = "seed " + run["seed"]
+            if run["args"]:
+                name += " " + run["args"]
+            case = ET.SubElement(suite, "testcase", classname=self.cfg.name + "." + run["test"], name=name)
+            if run["status"] != "pass":
+                tag = "error" if run["status"] == "none" else "failure"
+                message = run["message"] or run["status"]
+                problem = ET.SubElement(case, tag, message=message[:200], type=run["signature"] or run["status"])
+                problem.text = "\n".join(filter(None, [run["signature"], run["bug"], message, run["replay"], run["report"]]))
+        # Simulator output can contain terminal control characters forbidden in XML 1.0.
+        xml = ET.tostring(suite, encoding="unicode")
+        xml = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff]", "\ufffd", xml)
+        return '<?xml version="1.0" encoding="UTF-8"?>\n' + xml + "\n"
 
 
 def why(cfg, ident):
@@ -364,7 +396,6 @@ def why(cfg, ident):
 def write(cfg, d, s):
     """The files that go with the page."""
     for name, text in (("summary.md", s.markdown()), ("junit.xml", s.junit()),
-                       ("result.json", json.dumps({"name": cfg.name, "date": today(), "title": s.title, "why": s.why, "holds": s.holds, "proof": s.proof,
-                                                   "left": s.left, "ready": s.title.startswith("Ready")}, indent=1, ensure_ascii=False) + "\n")):
+                       ("result.json", json.dumps(s.as_dict(), indent=1, ensure_ascii=False) + "\n")):
         with open(os.path.join(d, name), "w", encoding="utf-8") as f:
             f.write(text)

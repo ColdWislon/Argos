@@ -31,7 +31,7 @@ const plain=(head,rows,num=[])=>$('div',{class:'scroll'},$('table',{class:'plain
 
 /* ---- shell */
 const openBugs=D.bugs.filter(b=>['claimed','confirmed'].includes(b.status)),V=D.reqs.filter(r=>r.state==='verified').length;
-const REQ=Object.fromEntries(D.reqs.map(r=>[r.id,r])),failed=D.runs.filter(r=>r[2]!=='pass').length;
+const REQ=Object.fromEntries(D.reqs.map(r=>[r.id,r])),failed=D.runs.length-D.counts.pass;
 const TABS=[['result','Result'],['decide','Your decisions',D.cards.length,'you','cards wait for you'],['bugs','Bugs',openBugs.length,'alert','bugs open'],
  ['spec','Specification',D.reqs.length-V,'','requirements without all their evidence',1],['trace','Traceability'],['timing','Timing',D.cross.missing+D.cross.thin+D.cross.wrong,'','crossings missing, rare or wrong'],
  ['tests','Tests',failed,'alert','simulations that did not pass'],['detection','Detection',D.weak.length,'','injected mistakes that nobody noticed'],['help','Help',0,'','',1]];
@@ -39,7 +39,7 @@ const app=document.getElementById('app'),P={},B={},mainEl=$('main');
 const goTab=id=>{for(const [k] of TABS){const on=k===id;P[k].hidden=!on;B[k].setAttribute('aria-selected',String(on));B[k].tabIndex=on?0:-1}
   const t=B[id],l=t.parentNode;if(l.scrollWidth>l.clientWidth)l.scrollLeft=t.offsetLeft-l.clientWidth/2+t.offsetWidth/2;
   P[id].querySelectorAll('.lanes thead .hit').forEach(h=>{const s=h.closest('.scroll');s.scrollLeft=h.offsetLeft-s.clientWidth/2-20})};
-const pickTab=(k,focus)=>{goTab(k);history.replaceState(null,'',k==='trace'?traceHash():'#'+k);scrollTo(0,0);if(focus)B[k].focus()};
+const pickTab=(k,focus)=>{goTab(k);if(k==='tests'&&D.runs.length)showRuns('');history.replaceState(null,'',k==='trace'?traceHash():'#'+k);scrollTo(0,0);if(focus)B[k].focus()};
 {const list=$('div',{role:'tablist','aria-label':'Parts of the report',on:{keydown:e=>{const i=TABS.findIndex(t=>B[t[0]]===document.activeElement),d={ArrowDown:1,ArrowRight:1,ArrowUp:-1,ArrowLeft:-1}[e.key];
   const n=e.key==='Home'?0:e.key==='End'?TABS.length-1:d?(i+d+TABS.length)%TABS.length:-1;if(n>=0){e.preventDefault();pickTab(TABS[n][0],true)}}}});
 for(const [k,t,n,c,mean,gap] of TABS){
@@ -62,12 +62,23 @@ function lanes(b,around){
       return $('td',{class:c===at&&'hit',tip:e&&`Cycle ${c}: ${D.events[n]||n}${e[2]?' ('+e[2]+')':''}`},e&&$('i',{role:'img','aria-label':`${n} in cycle ${c}`}))}))))))}
 const names=b=>[...new Set((b.events||[]).filter(e=>e[0]===b.moment).map(e=>e[1]))];
 
+const runLabels = {pass:'Passed', fail:'Failed', hang:'Timed out', none:'No verdict'};
+
 /* ---- result */
 {const b=openBugs[0],fig=b&&b.moment!=null&&$('figure',null,lanes(b,10),$('figcaption',null,`Cycle ${b.moment}: ${listed(names(b))}${names(b).length>1?' fall together':''}. ${b.seen.replace(/ \(cycle.*$/,'')}.`));
 const then=D.why.slice(1);
 put('result',$('section',{id:'answer',class:'answer '+D.tone+(fig?' two':'')},$('div',null,$('h2',null,D.title),$('p',{class:'why'},D.why[0]),then.map(t=>$('p',{class:'then'},t)),
-    $('div',{class:'acts'},b&&$('a',{class:'btn main',href:'#'+b.id},'See the bug'),!b&&(D.strange.some(f=>!f.bug)?$('a',{class:'btn main',href:'#tests'},'See the failures'):D.tone==='good'?$('a',{class:'btn main',href:'#limits'},'Read what it does not say'):D.cards.length>0?$('a',{class:'btn main',href:'#decide'},'See your decisions'):!D.reqs.length&&$('a',{class:'btn main',href:'#spec'},'See the specification')),b&&copyBtn('Copy the ticket for the designer',b.ticket),copyBtn('Copy this summary',D.summary))),fig),
+    $('div',{class:'acts'},b&&$('a',{class:'btn main',href:'#'+b.id},'See the bug'),!b&&(D.strange.some(f=>!f.bug)?$('a',{class:'btn main',href:'#tests?status=problem'},'See the failures'):D.counts.none?$('a',{class:'btn main',href:'#tests?status=none'},'Review missing verdicts'):D.tone==='good'?$('a',{class:'btn main',href:'#limits'},'Read what it does not say'):D.cards.length>0?$('a',{class:'btn main',href:'#decide'},'See your decisions'):!D.reqs.length&&$('a',{class:'btn main',href:'#spec'},'See the specification')),b&&copyBtn('Copy the ticket for the designer',b.ticket),copyBtn('Copy this summary',D.summary))),fig),
   D.holds.length>0&&$('section',{id:'holds',style:'margin-top:26px'},$('h3',null,'What holds today'),$('ul',{class:'holds',style:'margin-top:10px'},D.holds.map(h=>$('li',null,mark('ok'),$('span',null,up(h)+'.'))))));
+if (D.runs.length) {
+  const overview = $('nav', {class:'run-overview', 'aria-label':'Simulation results'});
+  for (const [status, label] of Object.entries(runLabels)) {
+    const count = D.counts[status];
+    const content = [$('b', null, N(count)), label];
+    overview.append(count ? $('a', {class:status, href:'#tests?status='+status}, content) : $('span', null, content));
+  }
+  put('result', overview);
+}
 if(D.left.length)put('result',sect('left','What is left, and for whom',null,$('dl',{class:'left'},D.left.map(([g,rows])=>$('div',null,$('dt',{class:g==='you'&&'you'},Object.fromEntries(D.groups)[g]),
   g==='agents'?$('dd',null,$('div',null,$('ul',null,rows.map(r=>$('li',null,r.text+'. ',$('a',{href:'#'+r.to},'See')))),$('p',{class:'sub'},'In the chat, choose the agent ',$('b',null,'lead'),' and write: “Go on.” It hands out this work.')))
   :$('dd',null,rows.map(r=>$('div',null,$('p',null,r.text+'. ',r.to&&$('a',{href:'#'+r.to},'See')),$('div',null,r.ask&&$('p',{class:'sub',style:'margin-bottom:8px'},'In the chat, ask the agent ',$('b',null,'guide'),`: “${r.ask}” Or in a terminal:`),r.do[0]&&cmd(r.do[0]))))))))));
@@ -270,8 +281,8 @@ const ABOUT={
  req(v){if(v[0]==='§'){const c=D.spec.find(c=>'§'+c.clause===v),rs=D.reqs.filter(r=>CL[r.id]===c),st=s=>rs.filter(r=>r.state===s).length;
    return [`Clause ${c.clause}, ${c.title}`,fact(['Where it stands',[['verified','with all their evidence'],['partial','with evidence missing'],['none','not verified'],['open','with an open bug']].filter(([s])=>st(s)).map(([s,t])=>`${st(s)} ${t}`).join(', ')],['Weak points',jump('req',LISTS.req({}).filter(x=>x.why&&x.g===v).map(x=>x.id))]),$('a',{href:'#clause-'+c.clause},'Read the clause')]}
   const r=REQ[v],lack=D.stepnames.filter(([k])=>['no','bad'].includes(r.steps[k][0]));return [`${v}, clause ${r.clause}`,$('p',null,r.says),fact(['In the specification',['“',tick(r.quote[0]),'”']],r.how&&['How it is checked',r.how],T.some(x=>x.r===v)&&['Never verified with',jump('cov',covs.filter(c=>!c.a&&!RC[v].has(c.i)).map(c=>c.id))],['What is missing',lack.length?lack.map(([k,t])=>r.steps[k][1]).map((t,i)=>[i?'; ':'',i?t:up(t)]):'nothing']),$('a',{href:'#'+v},'Its evidence, step by step')]},
- test(v){const rs=D.runs.filter(r=>r[0]===v),ok=rs.filter(r=>r[2]==='pass').length,cv=[...TC[v].keys()].filter(k=>k<np&&!tests.some(t=>t!==v&&TC[t].has(k))).map(k=>covs[L.values.length+k].id);
-  return [v,fact(['Runs',rs.length?`${N(rs.length)}, ${ok===rs.length?'all passed':N(rs.length-ok)+' did not pass'}, ${N(rs.reduce((s,r)=>s+r[3],0))} clock cycles`:'none on this version'],['Requirements that only this test verifies',jump('req',only('t',v,'r'))],['Pairs of events that only this test creates',jump('cov',cv,6)],['Mutations it was the first to notice',N(caught['t'+v])]),cmd(`argos run ${v} --seed 1`)]},
+ test(v){const rs=D.runs.filter(r=>r.test===v),ok=rs.filter(r=>r.status==='pass').length,cv=[...TC[v].keys()].filter(k=>k<np&&!tests.some(t=>t!==v&&TC[t].has(k))).map(k=>covs[L.values.length+k].id);
+  return [v,fact(['Runs',rs.length?`${N(rs.length)}, ${ok===rs.length?'all passed':N(rs.length-ok)+' did not pass'}, ${N(rs.reduce((s,r)=>s+r.cycles,0))} clock cycles`:'none on this version'],['Requirements that only this test verifies',jump('req',only('t',v,'r'))],['Pairs of events that only this test creates',jump('cov',cv,6)],['Mutations it was the first to notice',N(caught['t'+v])]),rs.length&&$('a',{href:'#tests?q='+encodeURIComponent(v)},'Inspect simulations'),cmd(`argos run ${v} --seed 1`)]},
  chk(v){const w=L.where[v]||[];return [v,w.length?src(w):$('p',{class:'sub'},'The test bench does not name it.'),fact(['Requirements that only this checker verifies',jump('req',only('c',v,'r'))],['Mutations it noticed first',caught['c'+v]?N(caught['c'+v]):'none. Nobody knows yet whether it would complain'])]},
  cov(v){const c=CK[v],never=D.reqs.filter(r=>T.some(x=>x.r===r.id)&&!RC[r.id].has(c.i)).map(r=>r.id);
   return c.a?[c.label,$('p',{class:'sub'},`${up(D.events[c.a]||c.a)}${c.a===c.b?'':'; '+(D.events[c.b]||c.b)}. How many times each distance was seen:`),timeTable(c.a,null,false,null,[c.b])]
@@ -298,18 +309,125 @@ advice('trace',false,['Start from the feature you doubt','Choose its clause, the
   ['What coverage means here','Events crossed in time and configurations, as Argos counts them at the pins. The covergroups and the code coverage of IMC are not in this page.'])}
 
 /* ---- tests */
-{const by={};for(const r of D.runs)(by[r[0]]=by[r[0]]||[]).push(r);const rp=r=>`python3 -m argos run ${r[0]} --seed ${r[1]}${r[4]?` --args "${r[4]}"`:''}`,word={pass:'passed',fail:'failed',hang:'stopped by the time limit',none:'gave no verdict'};
-put('tests',sect('runs',!D.runs.length?'No simulation on this version yet':failed?`${S(failed,'simulation')} of ${N(D.runs.length)} did not pass`:`All ${N(D.runs.length)} simulations passed`,
+function simulationBrowser() {
+  const statuses = {all:'All results', problem:'All problems', ...runLabels};
+  const counts = {all:D.runs.length, problem:failed, ...D.counts};
+  const filter = $('select', {'aria-label':'Simulation status'},
+    Object.entries(statuses).map(([value,label]) => $('option', {value}, label+' ('+N(counts[value])+')')));
+  const search = $('input', {type:'search', placeholder:'Test, seed or error', 'aria-label':'Search simulations'});
+  const reset = $('button', {class:'btn', type:'button'}, 'Reset');
+  const summary = $('p', {class:'sub small', role:'status'});
+  const detail = $('article', {class:'run-detail', 'aria-live':'polite'});
+  const grid = $('dl', {class:'facts wide'});
+  let selected;
+
+  function inspect(run, button) {
+    if (selected) selected.setAttribute('aria-pressed','false');
+    selected = button;
+    button.setAttribute('aria-pressed','true');
+    detail.className = 'run-detail '+run.status;
+    detail.replaceChildren(
+      $('div', {class:'run-title'},
+        $('strong', null, runLabels[run.status]),
+        $('code', null, run.test),
+        $('span', null, 'Seed '+run.seed),
+        $('span', null, N(run.cycles)+' cycles')),
+      $('div', {class:'run-message'}, run.signature && $('code', null, run.signature+' '), run.message,
+        run.bug && $('a', {href:'#'+run.bug}, ' '+run.bug)),
+      cmd(run.replay));
+  }
+
+  function draw(target) {
+    const terms = search.value.toLowerCase().trim().split(/\s+/).filter(Boolean);
+    const groups = new Map();
+    const status = filter.value;
+    let count = 0;
+    for (const run of D.runs) {
+      if (status==='problem' ? run.status==='pass' : status!=='all' && run.status!==status) continue;
+      if (terms.length) {
+        const text = [run.test,run.seed,run.signature,run.message,run.args,run.bug].join(' ').toLowerCase();
+        if (!terms.every(term => text.includes(term))) continue;
+      }
+      if (!groups.has(run.test)) groups.set(run.test, []);
+      groups.get(run.test).push(run);
+      count++;
+    }
+    reset.disabled = !search.value && status==='all' && !target;
+    summary.textContent = count ? N(count)+' of '+S(D.runs.length,'simulation')+'. Select a seed to inspect it and copy its command.'
+                                : 'No simulations match these filters.';
+    grid.replaceChildren();
+    detail.hidden = !count;
+    selected = null;
+    let first, firstProblem;
+    for (const [test, runs] of groups) {
+      const row = $('div', {class:'runs'});
+      for (const run of runs) {
+        const label = test+' · Seed '+run.seed+' · '+runLabels[run.status]+' · '+N(run.cycles)+' cycles';
+        const button = $('button', {type:'button', class:run.status+(run.args.includes('+ARGOS_WANT=')?' aimed':''),
+          'aria-pressed':'false', 'aria-label':label+(run.args?' '+run.args:''), tip:run.message ? label+' · '+run.message : label});
+        button.addEventListener('click', () => {
+          inspect(run, button);
+          history.replaceState(null, '', run.report.slice(run.report.indexOf('#')));
+          reset.disabled = false;
+          copy(detail.querySelector('button'), run.replay);
+        });
+        row.append(button);
+        if (!first) first = [run,button];
+        if (!firstProblem && run.status!=='pass') firstProblem = [run,button];
+        if (run===target) inspect(run,button);
+      }
+      const cycles = runs.reduce((sum,run) => sum+run.cycles,0);
+      grid.append($('dt', null, $('a', {href:'#trace?test='+encodeURIComponent(test)}, $('code', null, test))),
+        $('dd', null, row, $('p', {class:'sub small'}, S(runs.length,'simulation')+', '+N(cycles)+' cycles')));
+    }
+    if (!selected && first) inspect(...(firstProblem || first));
+  }
+
+  function update() {
+    const params = new URLSearchParams();
+    if (filter.value!=='all') params.set('status',filter.value);
+    if (search.value) params.set('q',search.value);
+    history.replaceState(null,'','#tests'+(params.toString()?'?'+params:''));
+    draw();
+  }
+  search.addEventListener('input',update);
+  filter.addEventListener('change',update);
+  reset.addEventListener('click',() => {
+    search.value = '';
+    filter.value = 'all';
+    update();
+    search.focus();
+  });
+  const browser = $('div', {class:'run-browser'}, $('div', {class:'tools'}, filter, search, reset), summary, detail, grid);
+  window.showRuns = (query, target) => {
+    const params = new URLSearchParams(query);
+    const status = params.get('status');
+    filter.value = Object.keys(statuses).includes(status) ? status : 'all';
+    search.value = params.get('q') || '';
+    draw(target);
+    if (target || query) browser.scrollIntoView({block:'start'});
+    else scrollTo(0,0);
+  };
+  draw();
+  return browser;
+}
+
+{
+put('tests',sect('runs',!D.runs.length?'No simulation on this version yet':failed?`${N(failed)} of ${S(D.runs.length,'simulation')} did not pass`:`All ${N(D.runs.length)} simulations passed`,
   D.runs.length?`On this version of the design and of the test bench: ${N(D.cycles)} clock cycles, ${N(D.checks)} comparisons made at the pins. A simulation passes only when it proves that it checked something.${D.masked.length?` ${listed(D.masked)} ${D.masked.length===1?'is':'are'} corrected on a copy of the design, so that the search goes on behind.`:''}`:'Every change of the design or of the test bench starts from zero. Older results do not count any more.',
   !D.runs.length&&cmd('argos regress'),
-  D.strange.length>0&&[$('h3',null,'Failures, one line for each kind'),plain(['What happened','Simulations','Known as','See it again'],D.strange.map(f=>[f.msg,N(f.runs),f.bug?$('a',{href:'#'+f.bug},f.bug):'not explained yet',cmd(f.replay)]),[1])],
-  D.runs.length>0&&[$('h3',null,'Each simulation'),$('p',{class:'sub small'},'Press a square to copy its command. The round ones aim at a crossing that is rare.'),
-   $('dl',{class:'facts wide'},Object.entries(by).map(([t,rs])=>[$('dt',null,$('a',{href:'#trace?test='+encodeURIComponent(t)},$('code',null,t))),$('dd',null,$('div',{class:'runs'},rs.map(r=>$('button',{type:'button',class:r[2]+(r[4]?' aimed':''),'aria-label':`${t} seed ${r[1]} ${word[r[2]]}`,tip:`Seed ${r[1]}: ${word[r[2]]}, ${N(r[3])} cycles${r[5]?'. '+r[5]:''}`,on:{click:e=>{const b=e.currentTarget;navigator.clipboard&&navigator.clipboard.writeText(rp(r)).then(()=>{tip.textContent='Command copied'},()=>{})}}}))),
-     $('p',{class:'sub small',style:'margin-top:6px'},`${S(rs.length,'simulation')}, ${N(rs.reduce((s,r)=>s+r[3],0))} cycles, ${rs.every(r=>r[2]==='pass')?'all passed':rs.filter(r=>r[2]!=='pass').length+' not passed'}`))]))]),
+  D.runs.length>0&&simulationBrowser(),
+  D.strange.length>0&&[$('h3',null,'Failures by signature'),
+    D.strange.map(f => $('article', {class:'failure-group'},
+      $('div', {class:'run-title'},
+        $('a', {href:'#tests?status=problem&q='+encodeURIComponent(f.sig)}, $('code',null,f.sig)),
+        $('span', null, S(f.runs,'simulation')),
+        f.bug ? $('a', {href:'#'+f.bug}, f.bug) : $('span', null, 'Unexplained')),
+      $('p', null, f.msg), cmd(f.replay)))]),
  D.regressions.length>0&&sect('regressions','The last regressions','Each one uses new seeds. The test of every past bug is always in it.',plain(['Date','Simulations','Passed','Failed','Kinds of failure','Clock cycles','Duration','Version'],[...D.regressions].reverse().slice(0,12).map(r=>[r.date,N(r.runs),N(r.pass),N(r.fail+(r.none||0)),N(r.signatures),N(r.cycles),r.seconds<120?r.seconds+' s':Math.round(r.seconds/60)+' min',$('code',null,r.stamp)]),[1,2,3,4,5])));
 advice('tests',true,['Green is a beginning','It says that nothing the test bench can see went wrong. The tab Detection tells how much it can see.'],
   D.strange.some(f=>!f.bug)&&['Explain every failure','Each kind ends as a bug, as a correction of the test bench with its reason, or as a question on the specification.','argos triage'],
-  ['Put it in Jenkins','junit.xml and summary.md are written next to this page. Publish the first as a test result, and the second in the message of the build.','argos report'],
+  ['Jenkins','Publish junit.xml and archive this report even if the build fails. To require a verdict ready for signature, use the command below.','argos report --require-ready'],
   ['More seeds, or better tests?','When two regressions in a row bring no new crossing and no new failure, more seeds are only heat.','argos regress --scale 0.5'])}
 
 /* ---- detection */
@@ -400,7 +518,14 @@ put('help',$('section',{id:'words'},$('h2',null,'The words of this page'),plain(
 advice('help',true,['Ask in the chat','The agent guide knows this project and these words: “Why is this requirement not verified?”'],['What to do now','A script chooses the next task and the agent who should do it.','argos next'],['Is the wall up?','The agent that writes the checks must not read the RTL. This tells you whether the rule is enforced.','argos guard']);
 
 /* ---- links */
-const go=h=>{if(/^#trace\?/.test(h||'')){goTab('trace');showTrace(h.slice(7));scrollTo(0,0);return}
+const go=h=>{
+  if (D.runs.length && (/^#tests(?:\?|$)/.test(h) || /^#run-\d+$/.test(h))) {
+    goTab('tests');
+    const target = h.startsWith('#run-') ? D.runs[Number(h.slice(5))-1] : null;
+    showRuns(h.split('?')[1] || '', target);
+    return;
+  }
+  if(/^#trace\?/.test(h||'')){goTab('trace');showTrace(h.slice(7));scrollTo(0,0);return}
   const id=decodeURIComponent((h||'').slice(1));
   if(REQ[id]){goTab('spec');showReq(id);return}
   if(/^u-/.test(id)&&!document.getElementById(id))wholeSpec();

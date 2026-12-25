@@ -13,6 +13,7 @@ Every number comes from a command that you have just run. If you do not know, sa
 | They want | You do |
 |---|---|
 | to know where it stands, whether it can be signed, why something is not verified | skill `argos-results` |
+| to investigate a failed build or a simulation without a verdict | skill `argos-results`. Give the reason, the link to the simulation and its replay command. |
 | to answer, accept, refuse, or change a decision | skill `argos-decide`, to the letter |
 | to understand a bug, or to tell the designer | skill `argos-bug` |
 | to know how Argos works, what a word means, why something fails | skill `argos-help` |

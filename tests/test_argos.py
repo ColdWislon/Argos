@@ -183,6 +183,12 @@ class Verdicts(Tmp):
         self.assertEqual(self.run_with(self.GOOD, evidence="N 10\nEND\n").status, "none")             # no check
         self.assertEqual(self.run_with(self.GOOD, code=None).status, "none")
 
+    def test_interrupted_evidence(self):
+        for line in ("N ", "N x", "C REQ|CHK|3", "X broken|1", "G REQ|mode=1|x"):
+            evidence = "C REQ|CHK|1|0\n" + line + "\nEND\n"
+            self.assertEqual(self.run_with(self.GOOD, evidence=evidence).status, "none", line)
+        self.assertEqual(self.run_with("started\n", 124, evidence="N ").status, "hang")
+
     def test_failures(self):
         cases = [
             ("UVM_ERROR ./tb/env.svh(12) @ 1200: uvm_test_top.env.scbd [CHK_DATA] [REQ-004] got 12, expected 13\n" + self.GOOD, "fail", "CHK_DATA"),
@@ -262,6 +268,13 @@ class Roles(Tmp):
         self.assertFalse(self.judge("oracle", "Bash", command="python3 -m argos hunt close HUNT-001 2 --why 'check added'"))
         self.assertTrue(self.judge("second-reader", "Bash", command="python3 -m argos req show REQ-001"))
         self.assertFalse(self.judge("second-reader", "Bash", command="python3 -m argos req quiz"))
+
+    def test_second_reader_answer_file(self):
+        self.assertIsNone(self.judge("second-reader", "Write", file_path="argos-answers-1.json"))
+        for path in ("argos.cfg", "rtl/argos-answers-1.json", "argos_data/requirements.jsonl", "answers.py"):
+            self.assertTrue(self.judge("second-reader", "Write", file_path=path))
+        open(os.path.join(self.d, "argos-answers-1.json"), "w").close()
+        self.assertTrue(self.judge("second-reader", "Write", file_path="argos-answers-1.json"))
 
     def test_others(self):
         self.assertFalse(self.judge("hunter", "Read", file_path="rtl/m.sv"))
@@ -576,6 +589,91 @@ class Verdict(Tmp):
         self.assertEqual((x.get("tests"), x.get("failures"), x.get("errors")), ("4", "2", "1"))
         self.assertEqual(len(x.findall("testcase/failure")), 2)
 
+    def test_report_for_ci(self):
+        import shlex
+        import xml.etree.ElementTree as et
+        from argos.cli import main
+        from argos.state import State
+        c = self.cfg()
+        st = State(c)
+        ledger.Ledger(c).save("bugs", [self.BUG])
+        for status, extra in (("fail", "+MODE=1 +TEXT='a b'"), ("hang", "+MODE=2"), ("none", "")):
+            run = sim.Run(self.d)
+            run.status = status
+            if status == "none":
+                run.why = "job lost"
+            else:
+                run.sig = "CHK-1" if status == "fail" else "HANG"
+                run.msg = "fault <1> & \x1b[31mred"
+            st.add("t1", 7, run, extra)
+        st.save()
+        args = ["-c", c.path, "report"]
+        with self.assertRaises(SystemExit) as stopped:
+            main(args + ["--require-ready"])
+        self.assertEqual(stopped.exception.code, 1)
+        folder = os.path.join(c.work, "report")
+        with open(os.path.join(folder, "result.json")) as f:
+            data = json.load(f)
+        self.assertEqual((data["verdict"], data["ready"], data["stamp"]), ("blocked", False, st.stamp))
+        self.assertEqual(data["counts"], {"pass": 0, "fail": 1, "hang": 1, "none": 1})
+        self.assertTrue(data["open_bugs"][0]["masked"])
+        self.assertEqual([r["bug"] for r in data["problems"]], [None, "BUG-001", None])
+        suite = et.parse(os.path.join(folder, "junit.xml"))
+        cases = suite.findall("testcase[@classname='t.t1']")
+        self.assertEqual(len(set(x.get("name") for x in cases)), 3)
+        html = open(os.path.join(folder, "index.html"), encoding="utf-8").read()
+        for case, run in zip(cases, data["problems"]):
+            error = case.find("error" if run["status"] == "none" else "failure")
+            self.assertIn(run["report"], html)
+            self.assertIn(run["report"], error.text)
+            self.assertIn(run["replay"], error.text)
+            if run["args"]:
+                self.assertEqual(shlex.split(run["replay"])[-1], "--args=" + run["args"])
+        main(args)  # Ordinary report generation still succeeds with an open bug.
+
+    def test_require_ready(self):
+        from unittest.mock import patch
+        from argos.cli import main
+        from argos.result import Result
+        c = self.cfg()
+        spec.Spec(c).load(os.path.join(self.d, "spec/s.md"))
+        req.Requirements(c).add([dict(Person.REQ)])
+        args = ["-c", c.path, "report", "--require-ready"]
+        # Isolate the simulation gate from the eight proof checks.
+        with patch.object(Result, "_proof", return_value=[]):
+            self.runs(c, s1="pass", s2="none")
+            with self.assertRaises(SystemExit) as stopped:
+                main(args)
+            self.assertEqual(stopped.exception.code, 1)
+            self.runs(c, s1="pass", s2="pass")
+            main(args)
+            with open(os.path.join(c.work, "report", "result.json")) as f:
+                data = json.load(f)
+            self.assertEqual((data["verdict"], data["ready"]), ("ready", True))
+
+    def test_retry_missing_verdict(self):
+        from argos.result import Result
+        from argos.state import State
+        c = self.cfg()
+        st = State(c)
+        run = sim.Run(os.path.join(self.d, "run"))
+        run.why = "the job was lost"
+        st.add("t1", 7, run)
+        st.save()
+        result = Result(c)
+        self.assertEqual(result.verdict, "incomplete")
+        self.assertIn("without a verdict", result.title)
+        self.assertEqual(result.as_dict()["problems"][0]["message"], run.why)
+        self.evidence(run.dir, ["REQ-001"])
+        passed = sim.Run(run.dir)
+        passed.status = "pass"
+        st.add("t1", 7, passed)
+        st.add("t1", 7, passed)
+        st.add("t1", 7, run)
+        st.save()
+        self.assertEqual(State(c).ev.runs, 1)
+        self.assertEqual(Result(c).as_dict()["problems"], [])
+
     def test_ticket(self):
         from argos.result import lanes, moment, ticket
         self.assertEqual(moment(self.BUG), (20, ["start", "stop"]))
@@ -649,6 +747,122 @@ class Verdict(Tmp):
         self.assertEqual(sim.Sim(self.cfg(), True).prepare("plain")[1], a)
         self.assertNotEqual(sim.Sim(self.cfg(rtl=RTL.replace("a && !b", "a")), True).prepare("plain")[1], a)
         self.assertNotEqual(first, self.d)
+
+
+class Recovery(Tmp):
+    def test_retry_only_unresolved(self):
+        from argos.cli import main
+        from argos.plan import tasks
+        from argos.state import State
+        c = self.cfg()
+        # Run through the local farm with two variants of one seed and a missing target file.
+        script = os.path.join(self.d, "simulate.sh")
+        with open(script, "w") as f:
+            f.write('echo "$@" > arguments\n'
+                    'echo "UVM_ERROR : 0"\necho "UVM_FATAL : 0"\n'
+                    'echo "C REQ-001|CHK|3|0" > evidence.txt\necho "N 10" >> evidence.txt\necho END >> evidence.txt\n')
+        text = open(c.path).read().replace("run=true", "run=sh %s {seed} {args}" % script)
+        open(c.path, "w").write(text)
+        st = State(c)
+        for extra in ("+MODE=1", "+MODE=2", timing.Aims.arg("A123")):
+            st.add("t1", 7, sim.Run(self.d), extra)
+        failure = sim.Run(self.d)
+        failure.status, failure.sig = "fail", "CHK"
+        st.add("t1", 8, failure)
+        st.save()
+        self.assertIn(["argos retry"], [t.todo for t in tasks(c)])
+        args = ["-q", "-c", c.path, "retry"]
+        with self.assertRaises(SystemExit) as stopped:
+            main(args)
+        self.assertEqual(stopped.exception.code, 1)
+        st = State(c)
+        self.assertEqual(st.count(), {"pass": 2, "fail": 1, "hang": 0, "none": 1})
+        self.assertIn("A123.txt", st.runs["t1/7 " + timing.Aims.arg("A123")]["why"])
+        for extra in ("+MODE=1", "+MODE=2"):
+            path = os.path.join(c.work, "retry", sim.run_name("t1", 7, extra), "arguments")
+            words = open(path).read().split()
+            self.assertEqual((words[0], words[-1]), ("7", extra))
+        os.makedirs(os.path.join(c.ledger, "aims"), exist_ok=True)
+        open(os.path.join(c.ledger, "aims/A123.txt"), "w").write("push=flush\n")
+        main(args)
+        main(args)
+        st = State(c)
+        self.assertEqual((st.ev.runs, st.ev.cycles, st.links["t1"]["runs"]), (3, 30, 3))
+        self.assertEqual(st.runs["t1/8"]["status"], "fail")
+        self.assertNotIn(["argos retry"], [t.todo for t in tasks(c)])
+        self.assertEqual(st.led.load("history"), [])
+
+    def test_lost_crossing_keeps_target(self):
+        from argos.cli import main
+        from argos.state import State
+        c = self.cfg("[crossings]\ntest=t1\nruns=1\n")
+        ledger.Ledger(c).save_events({"events": {"push": {"says": "push"}}})
+        with self.assertRaises(SystemExit) as stopped:
+            main(["-q", "-c", c.path, "cross", "go"])
+        self.assertEqual(stopped.exception.code, 1)
+        st = State(c)
+        key, = st.runs
+        self.assertEqual(st.runs[key]["status"], "none")
+        target = st.split(key)[2].split("=", 1)[1].replace("{ledger}", c.ledger)
+        self.assertIn("push>push:1", open(target).read())
+        self.assertEqual(st.led.load("aims"), [])
+
+    def test_exam_waits_for_questions_and_missing_runs(self):
+        from argos.cli import main
+        from argos.plan import tasks
+        from argos.state import State
+        c = self.cfg()
+        led = ledger.Ledger(c)
+        led.add("questions", {"id": "Q-001", "status": "open"})
+        args = ["-c", c.path, "exam"]
+        self.assertIn(["argos decide questions"], [t.todo for t in tasks(c)])
+        with self.assertRaisesRegex(Stop, "decide questions"):
+            main(args)
+        led.update("questions", "Q-001", status="answered")
+        with self.assertRaisesRegex(Stop, "positive"):
+            main(args + ["-n", "0"])
+        st = State(c)
+        st.add("t1", 7, sim.Run(self.d))
+        st.save()
+        with self.assertRaisesRegex(Stop, "argos retry"):
+            main(args)
+        self.assertEqual(led.load("exams"), [])
+
+    def test_exam_needs_measured_faults(self):
+        from unittest.mock import patch
+        from argos.campaign import Campaign
+        from argos.state import State
+        c = self.cfg()
+        campaign = Campaign(c)
+        stamp = State(c).stamp
+        campaign.led.add("exams", {"id": "EXAM-001", "n": 0, "stamp": stamp})
+        with patch.object(campaign, "measure", return_value=([], [], 0)):
+            with self.assertRaisesRegex(Stop, "no fault produced"):
+                campaign.exam(1)
+        self.assertEqual(campaign.led.completed_exams(), [])
+        fault = campaign.pool()[0][0]
+        rows = [{"key": fault.key, "kind": fault.kind, "status": "detected"}]
+        with patch.object(campaign, "measure", return_value=(rows, [], 1)):
+            exam, _ = campaign.exam(100)
+        self.assertEqual((exam["stamp"], exam["n"], exam["detected"]), (stamp, 1, 1))
+        self.assertEqual(campaign.led.completed_exams(), [exam])
+
+    def test_second_reader_gets_quiz(self):
+        from argos.plan import tasks
+        c = self.cfg()
+        spec.Spec(c).load(os.path.join(self.d, "spec/s.md"))
+        rq = req.Requirements(c)
+        rq.add([dict(Person.REQ, example={"when": "8 cycles later", "then": {"busy": 0}})])
+        for doc, _, unit in rq.gaps()[0]:
+            rq.aside(doc + ":" + unit["id"], "outside this example")
+        self.assertEqual([t.who for t in tasks(c) if "argos req quiz" in t.todo], ["second-reader"])
+
+    def test_empty_regression(self):
+        from argos.state import State
+        st = State(self.cfg())
+        with self.assertRaisesRegex(Stop, "no tests selected"):
+            st.regress(only=["unknown"])
+        self.assertEqual(st.led.load("history"), [])
 
 
 class Start(Tmp):

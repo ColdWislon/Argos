@@ -29,18 +29,30 @@ def sealed_count(cfg):
     return len([f for f in os.listdir(d) if f.endswith(".json")]) if os.path.isdir(d) else 0
 
 
-def tasks(cfg, limit=8):
+def tasks(cfg, limit=8, st=None):
     out = []
 
     def add(who, title, *todo):
         out.append(Task(who, title, list(todo)))
     led, rq = Ledger(cfg), Requirements(cfg)
-    if cfg.bench() and not os.path.exists(os.path.join(cfg.work, "doctor.ok")):
+    bench = cfg.bench()
+    if bench and not os.path.exists(os.path.join(cfg.work, "doctor.ok")):
         add("script", "Check the installation", "argos doctor")
+    qs = [q for q in led.load("questions") if q["status"] == "open"]
+    if qs:
+        add("person", "Answer %s on the specification" % nb(len(qs), "question"), "argos decide questions")
+    if bench and st is None:
+        try:
+            st = State(cfg)
+        except Stop as x:
+            add("stimulus", "The environment cannot be built yet", str(x))
+    missing = st.count()["none"] if st else 0
+    if missing:
+        add("script", "Retry %s without a verdict" % nb(missing, "simulation"), "argos retry")
     # ---- the specification
     if not rq.spec.docs:
         add("script", "Import the specification", "argos spec import")
-        return out
+        return out[:limit]
     gaps, total, _ = rq.gaps()
     if gaps:
         add("reader", "Read the specification: %d of %d pieces of text are left" % (len(gaps), total),
@@ -49,8 +61,9 @@ def tasks(cfg, limit=8):
     if stale:
         add("reader", "%s from a clause that changed: %s" % (nb(len(stale), "requirement"), some([r["id"] for r in stale])),
             "argos spec diff")
-    if not gaps and rq.quiz():
-        add("reader", "Read a second time: answer %s without seeing the answers of the first reader" % nb(len(rq.quiz()), "example"),
+    quiz = rq.quiz() if not gaps else []
+    if quiz:
+        add("second-reader", "Answer %s independently from the specification" % nb(len(quiz), "example"),
             "Use another model than the first reader.", "argos req quiz")
     if not rq.all:
         return out[:limit]
@@ -82,15 +95,12 @@ def tasks(cfg, limit=8):
         add("oracle", "The test bench still checks requirements that were dropped: %s" % some(ghosts),
             "Remove these checks, or a correct design will fail.")
     # ---- simulations
-    if not cfg.bench():
+    if not bench:
         if not unsure:                                           # its interfaces follow from the specification that a person accepted
             add("stimulus", "Write the test bench: there is none yet", "Its file list goes in %s, with argos/sv/argos_pkg.sv first." % cfg.get("project", "files"),
                 "An example that compiles: argos/example (demo/tb in the kit). Then: argos doctor")
         return out[:limit]
-    try:
-        st = State(cfg)
-    except Stop as x:
-        add("stimulus", "The environment cannot be built yet", str(x))
+    if st is None:
         return out[:limit]
     if not st.runs:
         add("script", "No result yet on this version", "argos regress")
@@ -116,7 +126,7 @@ def tasks(cfg, limit=8):
             "Write the check that would decide, from the clause, and run the regression." if y.get("req") else
             "Decide it with a run, a claim or a question.",
             'Then: argos hunt close %s %d --why "..."' % (h["id"], i))
-    if st.trained != "yes" and not new:
+    if st.trained != "yes" and not new and not missing:
         add("script", "Measure again how well mistakes are noticed: the figures come from an earlier version", "argos train")
     vis = [f for f in faults if f["status"] == VISIBLE]
     if vis:
@@ -139,12 +149,9 @@ def tasks(cfg, limit=8):
     if untested:
         add("saboteur", "Break %s on purpose, nobody has seen a violation yet: %s" % (nb(len(untested), "requirement"), some([r["id"] for r in untested])),
             "argos sabotage list")
-    qs = [q for q in led.load("questions") if q["status"] == "open"]
-    if qs:
-        add("person", "Answer %s on the specification" % nb(len(qs), "question"), "argos decide questions")
     # ---- the exam
-    if not any(ap.open(g) for g in GATES) and all(t.who == "person" for t in out):
-        ex = led.load("exams")
+    if not out and not any(ap.open(g) for g in GATES):
+        ex = led.completed_exams()
         if not ex or ex[-1].get("stamp") != st.stamp:
             out.insert(0, Task("script", "Nothing left to close: time for a blind exam", ["argos exam"]))
         else:

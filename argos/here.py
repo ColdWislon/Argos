@@ -25,7 +25,6 @@ GUIDE = "In the chat, agent guide: "
 def steps(cfg):
     """[(name, done, what is true now, [what to do])], in the order of the work. done is None for what cannot be done yet."""
     from .approve import GATES, Approvals
-    from .plan import tasks
     from .req import Requirements
     from .result import Result
     from .sources import listed, revision
@@ -61,8 +60,8 @@ def steps(cfg):
                         [GUIDE + '"What waits for me?"        or: python3 -m argos decide'] if wait else []))
     try:
         r = Result(cfg)
-        mine = [t for t in tasks(cfg, 99) if t.who == "person"]
-        rest = [t for t in tasks(cfg, 99) if t.who != "person"]
+        mine = [t for t in r.tasks if t.who == "person"]
+        rest = [t for t in r.tasks if t.who != "person"]
     except Stop as x:
         why = " ".join(str(x).replace("argos: ", "").split())
         out.append(("Let the agents work", False, "the test bench cannot be built yet: " + (why if len(why) < 140 else why[:137] + "..."), [LEAD + '"Go on"']))
@@ -72,7 +71,7 @@ def steps(cfg):
     out.append(("Let the agents work", bool(ran) and not rest, "%d task%s left for them" % (len(rest), "" if len(rest) == 1 else "s") if rest else "they have finished" if ran else "",
                 [LEAD + '"Go on"'] if rest else []))
     n = sum(len(r.ap.waiting(g)) for g in GATES) + len(r.questions)
-    out.append(("Decide and sign", r.title.startswith("Ready") and not mine, r.title if ran else "", [GUIDE + '"Can I sign?"        or: python3 -m argos report'] +
+    out.append(("Decide and sign", r.ready and not mine, r.title if ran else "", [GUIDE + '"Can I sign?"        or: python3 -m argos report'] +
                 ([GUIDE + '"What waits for me?"        %d decision%s' % (n, "" if n == 1 else "s")] if n else [])))
     return out
 

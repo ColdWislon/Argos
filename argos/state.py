@@ -1,12 +1,13 @@
 """What has been shown on the current version of the design and of the environment. Any change starts from zero."""
 import json
 import os
+import shlex
 import time
 
 from . import links
 from .cfg import Stop
 from .ledger import Ledger, today
-from .sim import Sim, read_evidence
+from .sim import Sim, read_evidence, run_name
 from .timing import Aims, Evidence
 
 
@@ -33,7 +34,8 @@ class State(object):
 
     def add(self, test, seed, run, extra=""):
         key = "%s/%s%s" % (test, seed, " " + extra if extra else "")
-        if key in self.runs:
+        # A lost job has no evidence. Let an exact retry supply its first verdict.
+        if key in self.runs and self.runs[key]["status"] != "none":
             return
         self.runs[key] = dict(run.short(), cycles=run.cycles, pins=run.pins)
         if run.status == "pass":                                 # a failing run proves nothing about the rest
@@ -51,7 +53,14 @@ class State(object):
     @classmethod
     def replay(cls, key):
         test, seed, extra = cls.split(key)
-        return "argos run %s --seed %s%s" % (test, seed, ' --args "%s"' % extra if extra else "")
+        return cls.run_command(test, seed, extra)
+
+    @staticmethod
+    def run_command(test, seed, extra=""):
+        command = "argos run %s --seed %s" % (shlex.quote(test), seed)
+        if extra:
+            command += " --args=" + shlex.quote(extra)
+        return command
 
     def pool(self):
         """The runs that passed on this version: [(test, seed, extra, pins)], one of each test in turn, then the longer
@@ -91,6 +100,27 @@ class State(object):
                 out.setdefault(r["sig"], [r["msg"], [], bugs.get(r["sig"])])[1].append(k)
         return out
 
+    def _batch(self, runs, label):
+        base = os.path.join(self.cfg.work, label)
+        jobs = [(os.path.join(base, run_name(*run)),) + run for run in runs]
+        self.sim.build_or_stop("plain")
+        started = time.time()
+        got = self.sim.run("plain", jobs, label)
+        counts = {"pass": 0, "fail": 0, "hang": 0, "none": 0}
+        for (test, seed, extra), result in zip(runs, got):
+            self.add(test, seed, result, extra)
+            counts[result.status] += 1
+        self.save()
+        return got, counts, int(time.time() - started)
+
+    def retry(self):
+        """Replay only the unresolved runs of this version, preserving seeds and arguments."""
+        runs = [self.split(key) for key, run in sorted(self.runs.items()) if run["status"] == "none"]
+        if not runs:
+            return
+        _, counts, _ = self._batch(runs, "retry")
+        return counts
+
     def regress(self, scale=1.0, only=None):
         """All the tests with new seeds, the runs that aim at rare crossings, and the test of every past bug."""
         tests, runs = self.cfg.tests(), []
@@ -105,19 +135,11 @@ class State(object):
             if b["status"] == "fixed" or b.get("masked"):
                 runs.append((b["test"], b["seed"], b.get("extra", "")))
         runs = sorted(set(runs))
-        self.sim.build_or_stop("plain")
-        base = os.path.join(self.cfg.work, "regress")
-        t0 = time.time()
-        got = self.sim.run("plain", [(os.path.join(base, "%s.%s%s" % (t, s, ".x" if x else "")), t, s, x) for t, s, x in runs],
-                           "regression")
-        for (t, s, x), r in zip(runs, got):
-            self.add(t, s, r, x)
-        self.save()
-        c = {"pass": 0, "fail": 0, "hang": 0, "none": 0}
-        for r in got:
-            c[r.status] += 1
+        if not runs:
+            raise Stop("no tests selected for regression: check [tests] and --test")
+        got, c, seconds = self._batch(runs, "regress")
         self.led.add("history", {"what": "regression", "date": today(), "time": int(time.time()), "runs": len(got),
                                  "pass": c["pass"], "fail": c["fail"] + c["hang"], "none": c["none"],
                                  "signatures": len(set(r.sig for r in got if r.sig)), "cycles": sum(r.cycles for r in got),
-                                 "seconds": int(time.time() - t0), "stamp": self.stamp[:10]})
+                                 "seconds": seconds, "stamp": self.stamp[:10]})
         return got, runs, c

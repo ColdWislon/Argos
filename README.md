@@ -122,7 +122,7 @@ What was proven       eight questions, each with yes, part, no or old
 | `index.html` | you, the designer, a review. One file, no network |
 | `summary.md` | a mail, a wiki, the message of a Jenkins build |
 | `junit.xml` | Jenkins. One case for each simulation, and one failure for each open bug: the build stays red while a bug is hidden by a temporary correction |
-| `result.json` | your own scripts |
+| `result.json` | verdict, design and test bench fingerprint, simulation counts, open bugs and replay commands for CI |
 
 The page has nine tabs:
 
@@ -132,11 +132,24 @@ The page has nine tabs:
 - **Specification**: the text itself, sentence by sentence, with its evidence in the margin. Open a requirement to follow it from its sentence to its check. The same thing as a table shows which kind of evidence is missing.
 - **Traceability**: features, tests, checkers, coverage and mutations in five lists that filter each other. Press a requirement: its tests, its checkers, the crossings and configurations seen around it, and the mutations noticed in it. Press a test: what it verifies, and what only this test verifies. "Only the weak points" keeps the requirements and the checkers that never noticed a mutation. The address keeps the choice, for example `index.html#trace?req=REQ-012`.
 - **Timing**: each pair of events, at each distance in clock cycles, in all states or in one configuration at a time.
-- **Tests**: each simulation, the failures by kind, the last regressions.
+- **Tests**: filter by outcome, then search by test, seed, signature, message, arguments or bug ID. Select a simulation to see its diagnostic and copy the replay command. Round markers target rare crossings. The address links to that run in this report.
 - **Detection**: the mistakes made on purpose, those that nobody noticed first, and the blind exam.
 - **Help**: the words, what the evidence does not cover, who does what.
 
 Also useful: `python3 -m argos why REQ-012` for one requirement, `python3 -m argos bug BUG-001 --ticket` for one bug.
+
+### Use the report in CI
+
+`python3 -m argos report` writes all four files for every verdict. To require a result ready for human signature, run `python3 -m argos report --require-ready`. After writing the files, this command exits with code 0 for `ready` and 1 for `blocked` or `incomplete`. In Jenkins, publish `junit.xml` and archive the whole report folder in an `always` step so you can inspect failed builds.
+
+Read `verdict` and `ready` in the current build's `result.json`. An open bug or unexplained failure gives `blocked`. Missing evidence or a simulation without a verdict gives `incomplete` when nothing else blocks signature. The original summary fields are still available.
+
+- `stamp` identifies the design and test bench. `counts` separates `pass`, `fail`, `hang` and `none`.
+- `open_bugs` includes the affected requirement and whether a temporary fix masks the bug. Each open bug also fails a JUnit case.
+- `problems` contains each simulation that did not pass. Use its `report` path relative to the archived folder, or run its `replay` command from the project. Run numbers belong to that single report. To see all problems, open `index.html#tests?status=problem`.
+- A lost job or an incomplete simulation counts as a JUnit error. Run `python3 -m argos retry` to replay every simulation without a verdict on this version, with the original test, seed and arguments. The first verdict replaces the missing result. Generate the report again.
+
+`retry` leaves completed simulations and regression history alone. It exits with code 1 if any retried simulation fails, times out or still has no verdict. It exits with code 0 when all retries pass or there is nothing to retry. Check `argos triage` for earlier failures. If an older project lacks a crossing target file, restore it in `argos_data/aims/` before retrying.
 
 ## The Copilot plugin
 

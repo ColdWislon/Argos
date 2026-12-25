@@ -13,7 +13,8 @@ argument-hint: "[nothing, REQ-012, report, or summary]"
 | the full page | `python3 -m argos report`, then give the path as a link and say that it opens in a browser |
 | what is linked to a requirement, a test, a checker or a mutation | `python3 -m argos report`, then the page with `#trace?req=REQ-012`, `#trace?test=<test>`, `#trace?chk=<checker>` or `#trace?mut=<fault>` at the end of its address |
 | something for a mail, a meeting, Jenkins | `python3 -m argos report`, then read `summary.md` next to the page |
-| what failed | `python3 -m argos triage` |
+| what failed | `python3 -m argos triage`. For the details, run `python3 -m argos report` and link to `index.html#tests?status=problem`. Use the matching entry in `result.json` under `problems` for the exact replay command and link. |
+| how to require readiness in CI | `python3 -m argos report --require-ready` writes all four files, then exits 1 if signature is blocked or evidence is incomplete. Read `verdict`, `counts` and `open_bugs` in the new `result.json`. |
 | what to do now | `python3 -m argos next` |
 
 ## How to say it

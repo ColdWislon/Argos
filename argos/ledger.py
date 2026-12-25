@@ -47,6 +47,10 @@ class Ledger(object):
             f.write(json.dumps(row, sort_keys=True, ensure_ascii=False) + "\n")
         return row
 
+    def completed_exams(self):
+        """Older ledgers can contain exams for which no fault produced a verdict."""
+        return [exam for exam in self.load("exams") if exam.get("n", 0) > 0]
+
     def next_id(self, name, prefix):
         n = 0
         for r in self.load(name):

@@ -5,7 +5,7 @@ direction: from a requirement to its tests, from a test to the mistakes that it 
 import os
 import re
 
-from .sim import read_evidence
+from .sim import read_evidence, run_name
 from .timing import split
 
 
@@ -36,11 +36,14 @@ def recover(work, runs, parts):
     The pins say whether a directory still holds the same run."""
     links = {}
     for key, r in sorted(runs.items()):
-        test, seed, _ = parts(key)
+        test, seed, extra = parts(key)
         if r["status"] != "pass":
             continue
-        for d in ("regress/%s.%s", "regress/%s.%s.x", "cross/%s.%s", "runs/%s.%s"):
-            d = os.path.join(work, d % (test, seed))
+        name = run_name(test, seed, extra)
+        plain = run_name(test, seed, "")
+        for folder, filename in (("retry", name), ("regress", name), ("regress", plain + ".x"),
+                                 ("cross", plain), ("runs", plain)):
+            d = os.path.join(work, folder, filename)
             try:
                 log = open(os.path.join(d, "run.log"), errors="replace").read()
             except OSError:

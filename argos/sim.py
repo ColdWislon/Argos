@@ -25,6 +25,16 @@ INFRA = re.compile(r"licen[cs]e.*(?:denied|expired|not available|failed|checkout
                    r"No space left on device|Stale file handle|Cannot allocate memory", re.I)
 
 
+def run_name(test, seed, extra):
+    """Keep distinct arguments apart even for the same test and seed."""
+    name = "%s.%s" % (test, seed)
+    if os.path.basename(name) != name or name in (".", ".."):
+        raise Stop("invalid simulation name: %s" % name)
+    if extra:
+        name += "." + hashlib.sha256(extra.encode()).hexdigest()[:16]
+    return name
+
+
 class Run(object):
     """What one simulation showed. status: pass, fail, hang or none (no verdict: it proves nothing)."""
 
@@ -50,20 +60,30 @@ def read_evidence(path):
     """The file written by argos::finish(). None if it is missing or incomplete."""
     if not os.path.exists(path):
         return None
-    ev, end = {k: [] for k in "CXSTRGA"}, False
+    widths = {"C": 4, "X": 2, "S": 2, "T": 2, "R": 3, "G": 3, "A": 2, "N": 1}
+    ev = {k: [] for k in widths}
     ev["N"] = 0
     with open(path, errors="replace") as f:
-        for l in f:
-            l = l.rstrip("\n")
-            if l == "END":
-                end = True
-            elif l[:1] in ev and l[1:2] == " ":
-                if l[0] == "N":
-                    ev["N"] = int(l[2:])
-                else:
-                    p = l[2:].split("|")
-                    ev[l[0]].append(p)
-    return ev if end else None
+        for line in f:
+            line = line.rstrip()
+            if line == "END":
+                return ev
+            kind, _, value = line.partition(" ")
+            if kind not in widths:
+                continue
+            fields = value.split("|")
+            if len(fields) != widths[kind]:
+                return None
+            counters = fields[-2:] if kind == "C" else fields[-1:]
+            if not all(n.isdecimal() and len(n) <= 20 for n in counters):
+                return None
+            if kind in ("R", "X") and not re.fullmatch(r"[^=>:]+(?:=[^=>:]+|>[^=>:]+:[^=>:]+)", fields[-2]):
+                return None
+            if kind == "N":
+                ev["N"] = int(value)
+            else:
+                ev[kind].append(fields)
+    return None
 
 
 def verdict(d, code, need_evidence=True):
@@ -115,7 +135,7 @@ def verdict(d, code, need_evidence=True):
         r.why = "no UVM summary: the test did not reach its end"
         return r
     if need_evidence and ev is None:
-        r.why = "no evidence file: call argos::finish() in the report_phase of the base test"
+        r.why = "missing or incomplete evidence file: call argos::finish() in the report_phase of the base test"
         return r
     if need_evidence and not sum(a for a, _ in r.checks.values()):
         r.why = "the test ended without a single check"
@@ -293,14 +313,24 @@ class Sim(object):
 
     def run(self, name, runs, label="run", keep=True, typical_s=None, limit=None):
         """runs: list of (directory, test, seed, extra arguments). Returns Run objects in the same order."""
-        jobs = []
+        jobs, positions, out = [], [], []
         for d, test, seed, extra in runs:
             if os.path.isdir(d):
                 shutil.rmtree(d)
             os.makedirs(d)
+            # The UVM driver silently falls back to random traffic if its target file is absent.
+            target = re.search(r"(?:^|\s)\+ARGOS_WANT=\{ledger\}/(aims/\S+)", extra)
+            if target and not os.path.isfile(os.path.join(self.cfg.ledger, target.group(1))):
+                missing = Run(d)
+                missing.why = "missing crossing target: restore " + target.group(1) + " in the ledger"
+                out.append(missing)
+                continue
             jobs.append((d, self.command(name, d, test, seed, extra)))
+            positions.append(len(out))
+            out.append(None)
         codes = self.farm.run(jobs, label, limit or self.limit, typical_s)
-        out = [verdict(d, c, self.need_evidence) for (d, _), c in zip(jobs, codes)]
+        for pos, (d, _), code in zip(positions, jobs, codes):
+            out[pos] = verdict(d, code, self.need_evidence)
         if not keep:
             for r in out:
                 if r.status != "none":

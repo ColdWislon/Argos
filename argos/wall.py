@@ -105,6 +105,11 @@ class Wall(object):
             text = " ".join(strings(args))
             for f in re.findall(r"\*\*\* (?:Update|Add|Delete) File: (.+)", text):
                 got.append(("patch", f if os.path.isabs(f) else os.path.join(cwd, f)))
+            if self.role == "second-reader":
+                paths = [os.path.realpath(p) for _, p in got]
+                if not paths or any(os.path.dirname(p) != os.path.realpath(self.cfg.root) or os.path.exists(p) or
+                                    not re.fullmatch(r"argos-answers-\d+\.json", os.path.basename(p)) for p in paths):
+                    return "the second reader can only create a new argos-answers-<number>.json in the project root"
             for _, p in got:
                 if self.inside(p, self.never_write):
                     return self.reason(p, "write")
