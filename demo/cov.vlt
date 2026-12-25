@@ -1,0 +1,4 @@
+`verilator_config
+coverage_off -file "*/uvm*"
+coverage_off -file "*/tb/*"
+coverage_off -file "*/before/*"

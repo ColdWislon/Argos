@@ -1,0 +1,5 @@
+bad_addr>bad_addr:2
+other_slave>wr_nostrobe:3-5
+pop_empty>clr_irq:3-5
+pop_empty>wr_ien:3-5
+reset>wr_readonly:2

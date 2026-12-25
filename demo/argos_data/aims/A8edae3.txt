@@ -1,0 +1,17 @@
+bad_addr>other_slave:3-5
+enable>clr_irq:2
+enable>wr_ien:3-5
+flush=set_wm
+other_slave>disable:3-5
+other_slave>wr_ien:3-5
+pop>bad_addr:3-5
+pop>enable:2
+pop>reset:1
+pop>reset:2
+wr_ien>wr_nostrobe:3-5
+wr_ien>wr_readonly:3-5
+wr_nostrobe>bad_addr:3-5
+wr_nostrobe>other_slave:3-5
+wr_nostrobe>wr_readonly:2
+wr_readonly>other_slave:2
+wr_wmark_next>wr_wmark_next:3-5

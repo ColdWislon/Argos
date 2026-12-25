@@ -1,0 +1,3 @@
+{"date": "2026-12-24", "hash": "One interrupt line reports level, loss, underflow and ageing conditions.", "unit": "evq_spec:1/2", "what": "aside", "why": "summary of clauses 4.2 to 4.7, which say it precisely"}
+{"date": "2026-12-24", "hash": "All signals are synchronous to the rising edge of clk.", "unit": "evq_spec:2.1/1", "what": "aside", "why": "clocking convention: every check samples the pins on this edge"}
+{"date": "2026-12-24", "hash": "Offset | Name | Access | Fields", "unit": "evq_spec:3/1", "what": "aside", "why": "header of the register table"}

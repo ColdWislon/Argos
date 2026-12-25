@@ -1,0 +1,408 @@
+{
+ "doc": "evq_spec",
+ "source": "spec/evq_spec.md",
+ "clauses": [
+  {
+   "clause": "1",
+   "title": "Overview",
+   "units": [
+    {
+     "kind": "text",
+     "text": "EVQ receives 16-bit events on a streaming input, stores them in a queue of 12 entries and lets the software read them through an APB slave interface.",
+     "id": "1/1"
+    },
+    {
+     "kind": "text",
+     "text": "One interrupt line reports level, loss, underflow and ageing conditions.",
+     "id": "1/2"
+    }
+   ],
+   "hash": "1812960722"
+  },
+  {
+   "clause": "2",
+   "title": "Interfaces",
+   "units": [],
+   "hash": "da39a3ee5e"
+  },
+  {
+   "clause": "2.1",
+   "title": "Clock and reset",
+   "units": [
+    {
+     "kind": "text",
+     "text": "All signals are synchronous to the rising edge of `clk`.",
+     "id": "2.1/1"
+    },
+    {
+     "kind": "text",
+     "text": "`rst_n` is an asynchronous, active-low reset.",
+     "id": "2.1/2"
+    },
+    {
+     "kind": "text",
+     "text": "Reset empties the queue, clears every register to 0 and drives `irq` low.",
+     "id": "2.1/3"
+    }
+   ],
+   "hash": "c05be6d25a"
+  },
+  {
+   "clause": "2.2",
+   "title": "Input stream",
+   "units": [
+    {
+     "kind": "text",
+     "text": "An event is accepted on a rising edge of `clk` where `in_valid` and `in_ready` are both high.",
+     "id": "2.2/1"
+    },
+    {
+     "kind": "text",
+     "text": "`in_ready` is low while EN is 0.",
+     "id": "2.2/2"
+    },
+    {
+     "kind": "text",
+     "text": "In BLOCK mode, `in_ready` is low while the queue is full, even if an entry is read in the same cycle.",
+     "id": "2.2/3"
+    },
+    {
+     "kind": "text",
+     "text": "In DROP and OVERWRITE modes, `in_ready` is high whenever EN is 1.",
+     "id": "2.2/4"
+    }
+   ],
+   "hash": "54168d3ba1"
+  },
+  {
+   "clause": "2.3",
+   "title": "APB slave",
+   "units": [
+    {
+     "kind": "text",
+     "text": "The interface follows the AMBA APB protocol with `pstrb`, `pready` and `pslverr`.",
+     "id": "2.3/1"
+    },
+    {
+     "kind": "text",
+     "text": "An access takes effect in the cycle where `psel`, `penable` and `pready` are all high.",
+     "id": "2.3/2"
+    },
+    {
+     "kind": "text",
+     "text": "A read of DATA has exactly one wait state.",
+     "id": "2.3/3"
+    },
+    {
+     "kind": "text",
+     "text": "Every other access has no wait state.",
+     "id": "2.3/4"
+    },
+    {
+     "kind": "text",
+     "text": "An access to an address that is not listed in clause 3 completes with `pslverr` high, returns 0 and has no other effect.",
+     "id": "2.3/5"
+    },
+    {
+     "kind": "text",
+     "text": "A write to a read-only register is ignored and completes without error.",
+     "id": "2.3/6"
+    },
+    {
+     "kind": "text",
+     "text": "Writes honour `pstrb`: a byte whose strobe is 0 is not written, and a W1C or FLUSH bit in that byte has no effect.",
+     "id": "2.3/7"
+    }
+   ],
+   "hash": "33bcb987dd"
+  },
+  {
+   "clause": "2.4",
+   "title": "Interrupt line",
+   "units": [
+    {
+     "kind": "text",
+     "text": "`irq` is a registered output: it is high in a cycle if, in the previous cycle, at least one bit was set in both IRQ_STAT and IRQ_EN.",
+     "id": "2.4/1"
+    }
+   ],
+   "hash": "9239b8c889"
+  },
+  {
+   "clause": "3",
+   "title": "Registers",
+   "units": [
+    {
+     "kind": "table",
+     "text": "Offset | Name | Access | Fields",
+     "id": "3/1"
+    },
+    {
+     "kind": "row",
+     "text": "0x00 | CTRL | RW | [0] EN, [2:1] MODE (0 BLOCK, 1 DROP, 2 OVERWRITE, 3 behaves as BLOCK), [8] FLUSH (write 1, reads 0)",
+     "columns": [
+      "Offset",
+      "Name",
+      "Access",
+      "Fields"
+     ],
+     "id": "3/2"
+    },
+    {
+     "kind": "row",
+     "text": "0x04 | WMARK | RW | [3:0] watermark level, 0 disables the watermark",
+     "columns": [
+      "Offset",
+      "Name",
+      "Access",
+      "Fields"
+     ],
+     "id": "3/3"
+    },
+    {
+     "kind": "row",
+     "text": "0x08 | STATUS | RO | [3:0] LEVEL, [8] EMPTY, [9] FULL",
+     "columns": [
+      "Offset",
+      "Name",
+      "Access",
+      "Fields"
+     ],
+     "id": "3/4"
+    },
+    {
+     "kind": "row",
+     "text": "0x0C | IRQ_STAT | W1C | [0] WM, [1] OVF, [2] UDF, [3] TMO",
+     "columns": [
+      "Offset",
+      "Name",
+      "Access",
+      "Fields"
+     ],
+     "id": "3/5"
+    },
+    {
+     "kind": "row",
+     "text": "0x10 | IRQ_EN | RW | [3:0] enable of each IRQ_STAT bit",
+     "columns": [
+      "Offset",
+      "Name",
+      "Access",
+      "Fields"
+     ],
+     "id": "3/6"
+    },
+    {
+     "kind": "row",
+     "text": "0x14 | DATA | RO | [15:0] event, [31] VALID; reading removes the entry",
+     "columns": [
+      "Offset",
+      "Name",
+      "Access",
+      "Fields"
+     ],
+     "id": "3/7"
+    },
+    {
+     "kind": "row",
+     "text": "0x18 | DROPS | RO | [7:0] number of lost events; reading clears it",
+     "columns": [
+      "Offset",
+      "Name",
+      "Access",
+      "Fields"
+     ],
+     "id": "3/8"
+    },
+    {
+     "kind": "row",
+     "text": "0x1C | TIMEOUT | RW | [7:0] ageing limit in clock cycles, 0 disables the ageing timer",
+     "columns": [
+      "Offset",
+      "Name",
+      "Access",
+      "Fields"
+     ],
+     "id": "3/9"
+    },
+    {
+     "kind": "text",
+     "text": "Reserved bits read as 0.",
+     "id": "3/10"
+    }
+   ],
+   "hash": "b0ce929e17"
+  },
+  {
+   "clause": "4",
+   "title": "Functions",
+   "units": [],
+   "hash": "da39a3ee5e"
+  },
+  {
+   "clause": "4.1",
+   "title": "Order inside one cycle",
+   "units": [
+    {
+     "kind": "text",
+     "text": "When several things happen in the same cycle, they apply in this order: flush, then read of DATA, then input event.",
+     "id": "4.1/1"
+    },
+    {
+     "kind": "text",
+     "text": "Registers read in a cycle show the state before that cycle.",
+     "id": "4.1/2"
+    }
+   ],
+   "hash": "d985c3d25e"
+  },
+  {
+   "clause": "4.2",
+   "title": "Queue",
+   "units": [
+    {
+     "kind": "text",
+     "text": "DATA returns the oldest event with VALID set to 1.",
+     "id": "4.2/1"
+    },
+    {
+     "kind": "text",
+     "text": "Events are read in the order in which they were accepted.",
+     "id": "4.2/2"
+    },
+    {
+     "kind": "text",
+     "text": "Reading DATA while the queue is empty returns 0, sets UDF and changes nothing else.",
+     "id": "4.2/3"
+    },
+    {
+     "kind": "text",
+     "text": "An event accepted in the same cycle as a flush is kept: the queue then holds that single event.",
+     "id": "4.2/4"
+    }
+   ],
+   "hash": "44f03e28b9"
+  },
+  {
+   "clause": "4.3",
+   "title": "Loss",
+   "units": [
+    {
+     "kind": "text",
+     "text": "In DROP mode, an event accepted while the queue is full is lost.",
+     "id": "4.3/1"
+    },
+    {
+     "kind": "text",
+     "text": "In OVERWRITE mode, an event accepted while the queue is full replaces the oldest entry.",
+     "id": "4.3/2"
+    },
+    {
+     "kind": "text",
+     "text": "If DATA is read in the same cycle, the read frees an entry first and nothing is lost.",
+     "id": "4.3/3"
+    },
+    {
+     "kind": "text",
+     "text": "Each loss sets OVF and increments DROPS.",
+     "id": "4.3/4"
+    },
+    {
+     "kind": "text",
+     "text": "DROPS saturates at 255.",
+     "id": "4.3/5"
+    },
+    {
+     "kind": "text",
+     "text": "If an event is lost in the cycle where DROPS is read, DROPS is 1 after that cycle.",
+     "id": "4.3/6"
+    }
+   ],
+   "hash": "8bfc80294f"
+  },
+  {
+   "clause": "4.4",
+   "title": "Watermark",
+   "units": [
+    {
+     "kind": "text",
+     "text": "WM is set when LEVEL goes from below WMARK to WMARK or above.",
+     "id": "4.4/1"
+    },
+    {
+     "kind": "text",
+     "text": "Writing WMARK with a non-zero value lower than or equal to the current LEVEL sets WM.",
+     "id": "4.4/2"
+    }
+   ],
+   "hash": "1617f06fa9"
+  },
+  {
+   "clause": "4.5",
+   "title": "Status bits",
+   "units": [
+    {
+     "kind": "text",
+     "text": "Writing 1 to a bit of IRQ_STAT clears it.",
+     "id": "4.5/1"
+    },
+    {
+     "kind": "text",
+     "text": "If the event that sets a bit occurs in the same cycle, the bit stays set.",
+     "id": "4.5/2"
+    },
+    {
+     "kind": "text",
+     "text": "A flush does not change IRQ_STAT or DROPS.",
+     "id": "4.5/3"
+    }
+   ],
+   "hash": "12a60b72f8"
+  },
+  {
+   "clause": "4.6",
+   "title": "Disable",
+   "units": [
+    {
+     "kind": "text",
+     "text": "Clearing EN stops the input.",
+     "id": "4.6/1"
+    },
+    {
+     "kind": "text",
+     "text": "The queue keeps its content and can still be read.",
+     "id": "4.6/2"
+    }
+   ],
+   "hash": "710555412e"
+  },
+  {
+   "clause": "4.7",
+   "title": "Ageing timer",
+   "units": [
+    {
+     "kind": "text",
+     "text": "The timer counts clock cycles while EN is 1, the queue is not empty and TIMEOUT is not 0.",
+     "id": "4.7/1"
+    },
+    {
+     "kind": "text",
+     "text": "Otherwise it is held at 0.",
+     "id": "4.7/2"
+    },
+    {
+     "kind": "text",
+     "text": "It restarts from 0 after a read of DATA, after a flush and after a write to TIMEOUT.",
+     "id": "4.7/3"
+    },
+    {
+     "kind": "text",
+     "text": "When the timer has counted TIMEOUT cycles, TMO is set and the timer restarts from 0.",
+     "id": "4.7/4"
+    }
+   ],
+   "hash": "27fa8e4f27"
+  }
+ ],
+ "revision": "sha1 7acacd4001"
+}

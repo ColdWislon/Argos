@@ -1,0 +1,3 @@
+bad_addr>clr_irq:3-5
+other_slave>wr_wmark_next:2
+wr_readonly>wr_wmark_next:2

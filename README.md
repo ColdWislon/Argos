@@ -1,0 +1,288 @@
+# Argos
+
+Agents and skills that verify a digital block with UVM. Simulator: Xcelium or the open Verilator. Machine: an LSF farm or one Linux computer. They work in Claude Code and in VS Code with Copilot.
+
+The goal is not to reach 100 % coverage. It is to find the bugs, then to show a person why a quiet result can be trusted.
+
+## Use it
+
+**1. Give it the repository of your block**, Git or SVN:
+
+```
+python3 argos_install.py start https://server/ip/uart.git
+python3 argos_install.py start svn://server/ip/uart/trunk
+```
+
+It makes the folder `uart-argos`, fetches the repository in `uart-argos/sources/`, and finds the design, the top, the clock, the file list, the specification and the tests. Nothing is ever committed or pushed. If your repository holds a test bench, the agents add their checks there, in the working copy, and you decide what to commit.
+
+**2. Open `uart-argos` in VS Code** and trust it. In the Copilot chat you see two agents. `guide` talks to you. `lead` does the work, with the others.
+
+| You write | To | What happens |
+|---|---|---|
+| Check the configuration with me | `guide` | it asks what it cannot guess: the options of `bsub` and `xrun`, if you use them |
+| Verify this block | `lead` | the specification is read and becomes requirements |
+| What waits for me? | `guide` | you accept or refuse this reading, on cards |
+| Go on | `lead` | checks, crossings in time, injected faults, attacks on the RTL. Again after each of your decisions |
+| Can I sign? | `guide` | the verdict, what is left, the bugs with a ticket for the designer |
+
+**3. Lost?** In that folder, `python3 -m argos` says where you are and the one thing to do now:
+
+```
+uart, from the repository to the signature
+
+  done  1. Bring the project        uart main 613d81f084
+  done  2. Check the configuration  it works
+  NOW   3. Read the specification   42 requirements, 42 wait for you
+        4. Let the agents work      3 tasks left for them
+        5. Decide and sign
+
+To do now
+  In the chat, agent guide: "What waits for me?"        or: python3 -m argos decide
+```
+
+| Your case | What to add |
+|---|---|
+| One branch, tag or revision | `#v1.2` or `#1234` after the address |
+| Several blocks in the repository | `--block ip/uart` |
+| Design, specification and test bench live apart | give several addresses, Git and SVN together if you like |
+| You already have a working copy | give its folder. It is used where it is |
+| Claude Code instead of Copilot | `--for claude`, then `claude --agent guide` or `claude --agent lead` |
+| No test bench | nothing: the agents write one |
+| No Xcelium, or no LSF | nothing: it takes Verilator if `xrun` is not there, and this machine if `bsub` is not there. See below |
+| The designer delivers a new version | `python3 -m argos sources update`. It says what changed, and what must be done again |
+
+Git and SVN ask for your password themselves. Argos never sees it and writes none in its files. Put `argos.cfg`, `argos_data/` and your test bench under version control: `sources/` and `work/` can be fetched or made again.
+
+## Verilator, and Linux without LSF
+
+`start` looks at the machine. You can also choose: `--sim xcelium|verilator` and `--farm lsf|local`, or later in the project:
+
+```
+python3 -m argos config sim verilator
+python3 -m argos config farm local
+python3 -m argos doctor                            # says what is missing
+```
+
+Verilator has no UVM of its own. Give its address after the one of your block, and nothing else is to be set:
+
+```
+python3 argos_install.py start https://server/ip/uart.git https://github.com/chipsalliance/uvm-verilator
+```
+
+Or clone it once and `export UVM_HOME=<that folder>`. On one machine, `max_jobs` is the number of cores, `python3 -m argos bg train` works behind, `wait` follows it and `stop` ends it with its simulations.
+
+Verilator knows no X and no Z: a register without a reset looks right at the start. Sign a block that matters with Xcelium too, the project stays the same.
+
+## Why another flow
+
+Coverage says that a situation happened. It does not say that somebody would have noticed a mistake. An agent that is steered by coverage closes the numbers and leaves the bugs.
+
+Measured on the demo block, with the same 474 faults injected one at a time in the RTL:
+
+| Environment | Functional coverage | Faults detected |
+|---|---|---|
+| conventional, `demo/before` | 100 % | 340 of 474 (72 %) |
+| Argos, `demo/tb` | not used | 431 of 474 (91 %) |
+
+Argos also found a bug that nobody had planted in the demo RTL: an interrupt is lost when the threshold is written in the very cycle where the level reaches it. The conventional environment passes with this bug inside.
+
+Of the 43 faults that Argos missed, 40 cannot be seen from outside: `demo/prove.py` proves it. Two only move `pready` during a reset, which the specification leaves free. The last one is a real hole: a flush in the same cycle as an event no longer restarts the ageing timer. Some regressions notice it, the last one did not, so the tests find it only by luck.
+
+## What it does differently
+
+1. **The specification decides.** A script cuts it into sentences and table rows. Each one becomes a requirement, with an exact quote, or is set aside with a reason. A second model answers concrete examples without seeing the first reader's answers: where they differ, the text is ambiguous.
+2. **Whoever writes the checks never sees the RTL.** A hook refuses the access. Otherwise the check ends up describing the design.
+3. **A requirement is verified only at the pins.** The model says "this rule acted here", then a comparison shows its effect. Both are counted, by configuration.
+4. **Events are crossed in time.** Every pair of events is wanted in the same cycle, 1, 2 and 3 to 5 cycles apart, in both orders. An engine moves the offset until the pins show it. What the specification excludes is declared with its clause, and denied if the simulation sees it.
+5. **The environment itself is tested.** Faults are injected in a copy of the RTL, compiled once: a plusarg switches one on. The others stay silent: they add no event, not even one that lasts no time, and the training checks it on your simulator. Some imitate mistakes in time: wrong priority, one cycle late, one cycle too long, old value. When the pins change and no check complains, the question goes to the specification: which of these two devices is right? A run with a fault stops at its first error, because that error is the result.
+6. **Somebody hunts in the RTL.** Injected faults cannot imitate a line that nobody wrote. Hunters attack each piece of logic from several angles. A bug counts only with a test that fails twice, and a skeptic tries to refute it.
+7. **A script decides what comes next.** `argos next` gives the open work and the agent for it.
+
+## The result
+
+One question first: can it be signed? The answer is computed once, and it is the same in the chat, in the terminal, in the page, in Jenkins and in the summary for a mail.
+
+```
+$ python3 -m argos status
+evq. Do not sign: 1 bug is open
+  Watermark interrupt lost when WMARK is written in the cycle where LEVEL reaches the new value.
+  Then, 114 decisions wait for you, 64 attacks on the RTL were never tried and the blind exam was not taken.
+
+What holds            what was really shown on this version
+What is left          for the designer, for you, for the agents, for the machine
+What was proven       eight questions, each with yes, part, no or old
+```
+
+`python3 -m argos report` writes, in `work/report/`:
+
+| File | For whom |
+|---|---|
+| `index.html` | you, the designer, a review. One file, no network |
+| `summary.md` | a mail, a wiki, the message of a Jenkins build |
+| `junit.xml` | Jenkins. One case for each simulation, and one failure for each open bug: the build stays red while a bug is hidden by a temporary correction |
+| `result.json` | your own scripts |
+
+The page has nine tabs:
+
+- **Result**: the verdict, the bug cycle by cycle, what is left and for whom, and what was proven, with what each figure does not say.
+- **Your decisions**: the same cards as in the chat.
+- **Bugs**: expected, seen, why it is a bug, how to see it again, where to look. One button copies the ticket for the designer. Then the map of the attacks on the RTL.
+- **Specification**: the text itself, sentence by sentence, with its evidence in the margin. Open a requirement to follow it from its sentence to its check. The same thing as a table shows which kind of evidence is missing.
+- **Traceability**: features, tests, checkers, coverage and mutations in five lists that filter each other. Press a requirement: its tests, its checkers, the crossings and configurations seen around it, and the mutations noticed in it. Press a test: what it verifies, and what only this test verifies. "Only the weak points" keeps the requirements and the checkers that never noticed a mutation. The address keeps the choice, for example `index.html#trace?req=REQ-012`.
+- **Timing**: each pair of events, at each distance in clock cycles, in all states or in one configuration at a time.
+- **Tests**: each simulation, the failures by kind, the last regressions.
+- **Detection**: the mistakes made on purpose, those that nobody noticed first, and the blind exam.
+- **Help**: the words, what the evidence does not cover, who does what.
+
+Also useful: `python3 -m argos why REQ-012` for one requirement, `python3 -m argos bug BUG-001 --ticket` for one bug.
+
+## The Copilot plugin
+
+Optional. With `start` the agent `guide` is already in the project. The plugin brings the same agent in every project, and can start new ones. Needs Python 3.6 or later, nothing to install.
+
+```
+python3 -m argos plugin argos-copilot              # writes the plugin, plain text files
+```
+
+1. In VS Code, the command "Chat: Install Plugin from Source" with this folder, or a Git repository that holds it. For Copilot CLI: `copilot plugin marketplace add <folder>`, then `copilot plugin install argos@argos`.
+2. Open any folder and trust it. Choose the agent `guide` and write: "Verify https://server/ip/uart.git". Or open the folder of your block and write: "Put Argos in this project". It copies the scripts, finds the top, the clock, the RTL, the file list, the specification and the tests, asks you for what it cannot guess, and checks that everything works.
+3. Choose the agent `lead` in a new conversation: "Verify this block".
+
+| You want | You write to `guide` | Command |
+|---|---|---|
+| to start | Verify https://server/ip/uart.git. Or: put Argos in this project | `/argos-start` |
+| to know where it stands | Can I sign? Why is REQ-012 not verified? | `/argos-results` |
+| to take your decisions | What waits for me? | `/argos-decide` |
+| to tell the designer | Explain BUG-001. Give me the ticket | `/argos-bug` |
+| to understand | What is a crossing? | `/argos-help` |
+
+No MCP server. If your company does not allow plugins, start in a terminal, with `--guide` for the same agent in the project.
+
+## Put Argos inside your repository
+
+Instead of a folder next to it. Unpack the kit with `python3 argos_install.py`, then:
+
+```
+cp -r argos <ip>/verif/ && cd <ip>/verif
+python3 -m argos setup --for claude                # or: --for copilot --guide
+python3 -m argos config                            # what was found, and the lines to check
+python3 -m argos doctor                            # breaks the design on purpose and checks that the test fails
+python3 -m argos spec import
+```
+
+- **Claude Code**: run `claude` once in this folder and accept the trust dialog, then `claude --agent lead`, or `--agent guide`.
+- **VS Code with Copilot**: trust the workspace, then choose `lead` or `guide`. The other agents are not in the list: the lead calls them. `setup` turns on the settings for the hooks in `.vscode/settings.json`.
+- **Copilot CLI**: run `copilot --agent lead` once and trust the folder.
+
+To look at the demo first, without a simulator:
+
+```
+cp -r argos demo/ && cd demo
+python3 -m argos setup --for copilot --guide       # or: --for claude
+```
+
+Open the folder `demo` in the editor, trust it, choose the agent `guide` and ask: "What waits for me?" To run its simulations with Verilator: `export UVM_HOME=<folder of uvm-verilator>`, then `python3 -m argos doctor`, `regress`, `train`. With Xcelium, add `-c argos_xcelium.cfg` after `argos`.
+
+The wall between the agents is a hook. In a folder that is not trusted, or with `claude -p`, hooks do not run, and nothing on the screen says so: the agents can then read the RTL. `python3 -m argos guard` says whether the wall is active.
+
+## Your decisions in the chat
+
+What is judged with the same page open shares a card: the requirements of one clause, the faults with one argument. The demo has 114 decisions on 35 cards. On each card you can accept, look at the items one by one, refuse with a reason, or leave it for later. The first choice never accepts, so a hasty Enter does no harm. You can change a decision: ask for the item by its name.
+
+The agent does not report your answer. A hook keeps the question that was on your screen and what you answered, and Argos records it only if the question was its own text, with its own choices. An answer that is not clear decides nothing. If the hooks do not run, Argos refuses to show the card, so that you do not answer for nothing. Then use `python3 -m argos decide` in a terminal: it shows the same cards and asks for the code once.
+
+## Who does what
+
+| Agent | Work | Closed to it |
+|---|---|---|
+| lead | asks `argos next` and hands the tasks out | |
+| reader | specification to requirements | RTL |
+| second-reader | the same examples, with another model | RTL, environment, first answers |
+| oracle | model, checks, events to cross | RTL |
+| stimulus | operations, crossings, long runs | the files of the checks, for writing |
+| hunter | attacks the RTL, explains failures | the files of the checks, for writing |
+| skeptic | refutes claims, or proves that a fault is harmless | the hunters' notes |
+| saboteur | breaks one requirement at a time | environment |
+| guide | tells you the result, brings you the decisions, starts a project | the files, for writing |
+
+## When the specification changes
+
+1. Replace the document and run `argos spec import`. A file with a new name is recognised: `argos spec import my_ip_v2.docx --as my_ip_v1`. Clauses that only changed their number are followed.
+2. `argos spec diff` shows the old and the new sentences, with the requirements and the excluded crossings that depend on them.
+3. The reader corrects, keeps or drops each requirement. What changed comes back to you for approval, excluded crossings included.
+4. The oracle reviews the check of each requirement that changed. Until then it does not count as verified, even if every test passes.
+5. Run the regression. A failure often means that the RTL still follows the old text.
+
+A figure that changes without any change of its caption is not noticed. Look at the figures yourself.
+
+## What a person decides
+
+`argos next` stops short of these, and the blind exam is refused until they are done:
+
+| Command | Decision | Why a person |
+|---|---|---|
+| `argos approve requirements` | the reading of the specification is right | no check is written before |
+| `argos approve impossible` | these crossings really cannot happen | nobody will look for them |
+| `argos approve settled` | these injected faults are really harmless | they do not count as holes any more |
+| `argos question answer Q-001 --text ".."` | what the specification means | agents must not guess |
+
+Without an item, `approve` shows what is waiting. `argos reject <gate> <item> --why ".."` sends it back to the agent. An approval holds for one exact text: if it changes, it comes back.
+
+You can also decide in the chat, or with `argos decide`, see above. These commands ask for a code at the keyboard, and the wall refuses them to agents. This stops an agent that forgets the rule, not one that would forge the files of `argos_data/` or the answers in `~/.argos/heard`. A decision taken in the chat is marked "in the chat". Review the changes of `argos_data/approvals.jsonl` in Git.
+
+The bugs to fix and the signature stay with people too.
+
+The evidence belongs to one version: the content of the design and of the test bench, wherever the checkout is. The results of Jenkins are good in your workspace if the files are the same and `work` is shared.
+
+Give `second-reader`, `skeptic` and `hunter` another model than the others when you can. Two runs of the same model tend to make the same mistake.
+
+## What is in the box
+
+| Folder | Content |
+|---|---|
+| `argos/` | the scripts, the agents, the skills, two SystemVerilog packages, `argos.cfg.example` |
+| `demo/` | a small event queue with an APB interface: specification, RTL, environment, ledger |
+| `demo/before/` | the conventional environment used for the comparison |
+| `tests/` | tests of the scripts, with an imitation of LSF: `python3 -m unittest discover tests` |
+
+`python3 -m argos help` lists the commands. To replay the discovery of the bug, move `demo/argos_data/fixes` and `demo/argos_data/bugs.jsonl` away, then run `argos regress`.
+
+## What has been run, and what has not
+
+Run, on Verilator 5.054 and UVM 2020.3: import of the specification, requirements, regression, crossings, injection of faults (measured again on the last version, in thirteen minutes on two cores, half of it to compile), bug claim and temporary fix, report, `doctor`, setup for both tools, 61 tests of the scripts. The approvals were tried on small examples only.
+
+Run in the real Copilot CLI 1.0.129, with a script in the place of the model: the wall, also for an agent started by the lead and for a project in a sub-folder; the plugin, installed from a marketplace; a project without Argos, from the plugin to the import of its specification; the verdict and the ticket of a bug; an answer to a question, one and several requirements accepted, a refusal, "later", a decision reopened, a question closed without an answer, and an agent that changes the text or the choices.
+
+`start` was run on local Git and SVN repositories: design only, with a test bench, several blocks, design and specification apart, a new version, local changes and conflicts. One of them was simulated on Verilator from its address to a test that passes.
+
+The order of the events inside one instant was compared in Icarus Verilog 12, on the demo with its 585 possible faults switched off, and on a block with a gated clock, a clock made in a combinational block, a latch and a combinational reset: no signal ends an instant with another value, and nothing is added.
+
+**Never run:**
+
+- `start` on a server that asks for a password, a certificate or an SSH key.
+- Xcelium, IMC, Jasper and a real LSF. The commands come from the documentation. LSF was tested with an imitation, killed jobs included.
+- The agents as separate sessions with a real model. One model played the roles while the kit was written.
+- The window of VS Code. It shares the engine of Copilot CLI, but nobody has clicked through it with Argos.
+- `exam`, `sabotage`, `challenge`, `answer` and `fixed`. They are written and passed a static check. Expect to correct details there.
+
+Known holes of the demo environment: it never writes IRQ_STAT with only the second strobe set, and the event 0000 is left to chance. A saboteur should find both.
+
+## Limits
+
+- Nobody can prove that all the bugs were found. The page says what was tried, how well mistakes are noticed, and what is left.
+- Injected faults are simpler than real bugs. The demo and its environment were written by the same author, so its figures are favourable.
+- Pairs of events are covered systematically. Three events together are tried at random.
+- RTL simulation only. Clock domain crossings, gate-level timing and power need their own tools.
+- No fault is injected in the logic that makes a clock, an asynchronous reset or the enable of a latch: there, an event that lasts no time would matter. The page counts these places. Check them with your own tools.
+- Interfaces and unpacked arrays at the top level are not observed by the fault measurement.
+- The page links a mutation to the first check and the first test that noticed it, not to all of them. Coverage there means events crossed in time and configurations: covergroups and the code coverage of IMC are not imported.
+- A run with a fault stops early only on a `uvm_error`. After the failure of an assertion that does not call it, the run goes to its end: same result, more time. `argos doctor` compares both on your test bench.
+
+## Sources
+
+- High coverage does not imply the ability to detect bugs: survey on LLM-based hardware verification, arXiv 2610.10580.
+- Models that review RTL rarely miss a bug but often accuse correct code, so simulation must decide: RTLReviewBench, arXiv 2611.21678.
+- Tests chosen by injected faults at Meta: 277 of 571 would have been thrown away on line coverage alone, arXiv 2501.12862.
+- Tests written by a model from the code confirm its bugs: arXiv 2412.14137.
+- Models make correlated mistakes: arXiv 2506.07962.
+- Dropping features at random finds more bugs: swarm testing, Groce and others, ISSTA 2012.

@@ -1,0 +1,10 @@
+{
+ "bug": "BUG-001",
+ "edits": [
+  {
+   "file": "evq_regs.sv",
+   "old": "(wmark_wr && wmark_new != 4'd0 && level >= wmark_new);",
+   "new": "(wmark_wr && wmark_new != 4'd0 && level_next >= wmark_new);"
+  }
+ ]
+}

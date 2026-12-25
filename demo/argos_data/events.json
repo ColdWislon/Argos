@@ -1,0 +1,290 @@
+{
+ "events": {
+  "bad_addr": {
+   "port": "apb",
+   "says": "an access to an unlisted address completes"
+  },
+  "clr_irq": {
+   "port": "apb",
+   "says": "IRQ_STAT is written"
+  },
+  "data_wait": {
+   "says": "a read of DATA is in its wait state: pready is low"
+  },
+  "disable": {
+   "port": "apb",
+   "says": "EN goes from 1 to 0",
+   "transfer": "CTRL"
+  },
+  "enable": {
+   "port": "apb",
+   "says": "EN goes from 0 to 1",
+   "transfer": "CTRL"
+  },
+  "flush": {
+   "port": "apb",
+   "says": "CTRL.FLUSH is written with 1",
+   "transfer": "CTRL"
+  },
+  "loss": {
+   "of": "push",
+   "says": "an accepted event is lost or pushes out the oldest one"
+  },
+  "other_slave": {
+   "port": "apb",
+   "says": "penable is high for another slave: psel is low"
+  },
+  "pop": {
+   "gap": 3,
+   "port": "apb",
+   "says": "a read of DATA completes, the queue is not empty",
+   "why": "a read of DATA has one wait state (2.3): it ends three cycles after the previous transfer at the earliest"
+  },
+  "pop_empty": {
+   "gap": 3,
+   "port": "apb",
+   "says": "a read of DATA completes on an empty queue",
+   "why": "a read of DATA has one wait state (2.3): it ends three cycles after the previous transfer at the earliest"
+  },
+  "push": {
+   "says": "an event is accepted on the input stream"
+  },
+  "rd_drops": {
+   "port": "apb",
+   "says": "DROPS is read"
+  },
+  "rd_status": {
+   "port": "apb",
+   "says": "STATUS or IRQ_STAT is read"
+  },
+  "reset": {
+   "says": "rst_n is low"
+  },
+  "set_ovf": {
+   "of": "push",
+   "says": "the loss condition occurs"
+  },
+  "set_tmo": {
+   "says": "the ageing timer expires"
+  },
+  "set_udf": {
+   "of": "pop_empty",
+   "says": "the underflow condition occurs"
+  },
+  "set_wm": {
+   "says": "the watermark condition occurs"
+  },
+  "wr_ien": {
+   "port": "apb",
+   "says": "IRQ_EN is written"
+  },
+  "wr_mode": {
+   "port": "apb",
+   "says": "MODE takes another value",
+   "transfer": "CTRL"
+  },
+  "wr_nostrobe": {
+   "port": "apb",
+   "says": "a write with byte 0 not selected",
+   "transfer": "CTRL readonly"
+  },
+  "wr_readonly": {
+   "port": "apb",
+   "says": "a write to a read-only register",
+   "transfer": "readonly"
+  },
+  "wr_timeout": {
+   "port": "apb",
+   "says": "TIMEOUT is written"
+  },
+  "wr_wmark": {
+   "port": "apb",
+   "says": "WMARK is written",
+   "transfer": "WMARK"
+  },
+  "wr_wmark_next": {
+   "port": "apb",
+   "says": "WMARK is written with the level plus one: the next event reaches it",
+   "transfer": "WMARK"
+  }
+ },
+ "impossible": [
+  {
+   "cells": "reset=*",
+   "clause": "2.1",
+   "why": "nothing is accepted and no access completes while rst_n is low"
+  },
+  {
+   "cells": "reset>@apb:1",
+   "clause": "2.3",
+   "why": "the first transfer after a reset needs two cycles: setup, then access"
+  },
+  {
+   "cells": "reset>pop:2 reset>pop_empty:2",
+   "clause": "2.3",
+   "why": "a read of DATA needs three cycles after a reset"
+  },
+  {
+   "cells": "reset>pop:*",
+   "clause": "2.1",
+   "why": "the queue is empty after a reset: enabling it, storing an event and reading it take more than five cycles"
+  },
+  {
+   "cells": "reset>disable:1 reset>disable:2",
+   "clause": "2.1",
+   "why": "EN is 0 after a reset: it must be set before it can be cleared, two transfers"
+  },
+  {
+   "cells": "reset>push:1 reset>push:2",
+   "clause": "2.2",
+   "why": "EN is 0 after a reset and in_ready is low: a transfer must set EN first"
+  },
+  {
+   "cells": "enable=push disable>push:1 disable>push:2",
+   "clause": "2.2",
+   "why": "EN is 0 in this cycle, so in_ready is low"
+  },
+  {
+   "cells": "push>enable:1",
+   "clause": "2.2",
+   "why": "EN is 1 when the event is accepted and cannot go to 0 and back in one cycle"
+  },
+  {
+   "cells": "enable>enable:2 disable>disable:2",
+   "clause": "3",
+   "why": "EN has to change twice: two transfers, four cycles"
+  },
+  {
+   "cells": "push>pop_empty:1 push>pop_empty:2",
+   "clause": "4.2",
+   "why": "the queue is not empty after the event, and a flush plus a read of DATA take five cycles"
+  },
+  {
+   "cells": "pop_empty>pop:1 pop_empty>pop:2",
+   "clause": "4.2",
+   "why": "an event must be accepted in between and a read of DATA takes three cycles"
+  },
+  {
+   "cells": "enable=disable",
+   "clause": "3",
+   "why": "EN takes one value per write"
+  },
+  {
+   "cells": "enable=wr_nostrobe disable=wr_nostrobe wr_mode=wr_nostrobe",
+   "clause": "2.3",
+   "why": "EN and MODE are in byte 0, whose strobe is 0 in this event"
+  },
+  {
+   "cells": "disable>set_tmo:1 disable>set_tmo:2 enable=set_tmo",
+   "clause": "4.7",
+   "why": "the timer is held at 0 while EN is 0"
+  },
+  {
+   "cells": "disable>set_wm:1 enable=set_wm set_wm>enable:1",
+   "clause": "4.6",
+   "why": "EN is 0 so the level cannot rise, and WMARK is written by another transfer, two cycles away"
+  },
+  {
+   "cells": "pop=set_wm",
+   "clause": "4.1",
+   "why": "a read frees an entry first: the level cannot rise in this cycle, and WMARK is not written by this transfer"
+  },
+  {
+   "cells": "pop_empty=set_tmo",
+   "clause": "4.7",
+   "why": "the timer is held at 0 while the queue is empty"
+  },
+  {
+   "cells": "reset>set_tmo:*",
+   "clause": "2.1",
+   "why": "EN and TIMEOUT must be written and an event stored: more than five cycles after a reset"
+  },
+  {
+   "cells": "reset>set_wm:1 reset>set_wm:2",
+   "clause": "2.1",
+   "why": "the queue is empty and WMARK is 0 after a reset: at least two transfers are needed"
+  },
+  {
+   "cells": "set_tmo>enable:1",
+   "clause": "4.7",
+   "why": "EN is 1 when the timer expires and cannot go to 0 and back in one cycle"
+  },
+  {
+   "cells": "set_tmo>pop_empty:1 set_tmo>pop_empty:2 set_wm>pop_empty:1 set_wm>pop_empty:2",
+   "clause": "4.2",
+   "why": "the queue is not empty: emptying it and reading DATA again take at least three cycles"
+  },
+  {
+   "cells": "wr_wmark=wr_nostrobe wr_wmark_next=wr_nostrobe",
+   "clause": "2.3",
+   "why": "WMARK is in byte 0, whose strobe is 0 in this event"
+  },
+  {
+   "cells": "data_wait=@apb",
+   "clause": "2.3",
+   "why": "the transfer that waits does not complete in this cycle, and the bus carries one transfer at a time"
+  },
+  {
+   "cells": "data_wait>flush:1 data_wait>flush:2 data_wait>enable:1 data_wait>enable:2 data_wait>disable:1 data_wait>disable:2 data_wait>wr_mode:1 data_wait>wr_mode:2 data_wait>wr_wmark:1 data_wait>wr_wmark:2 data_wait>wr_ien:1 data_wait>wr_ien:2 data_wait>wr_timeout:1 data_wait>wr_timeout:2 data_wait>clr_irq:1 data_wait>clr_irq:2 data_wait>rd_drops:1 data_wait>rd_drops:2 data_wait>rd_status:1 data_wait>rd_status:2 data_wait>bad_addr:1 data_wait>bad_addr:2 data_wait>wr_nostrobe:1 data_wait>wr_nostrobe:2 data_wait>wr_readonly:1 data_wait>wr_readonly:2 data_wait>other_slave:1 data_wait>other_slave:2 data_wait>wr_wmark_next:1 data_wait>wr_wmark_next:2",
+   "clause": "2.3",
+   "why": "the read of DATA completes one cycle after the wait state, another transfer needs two more"
+  },
+  {
+   "cells": "data_wait>pop:2 data_wait>pop:3-5 data_wait>pop_empty:2 data_wait>pop_empty:3-5",
+   "clause": "2.3",
+   "why": "each read of DATA has its own wait state, exactly one cycle before it completes"
+  },
+  {
+   "cells": "@apb>data_wait:1",
+   "clause": "2.3",
+   "why": "the setup phase of the read comes first: two cycles"
+  },
+  {
+   "cells": "data_wait>data_wait:1 data_wait>data_wait:2",
+   "clause": "2.3",
+   "why": "two reads of DATA are three cycles apart at least"
+  },
+  {
+   "cells": "reset=data_wait reset>data_wait:1",
+   "clause": "2.1",
+   "why": "no transfer is under way during a reset, and the setup phase comes first"
+  }
+ ],
+ "ports": {
+  "apb": {
+   "gap": 2,
+   "why": "an APB transfer lasts at least two cycles (AMBA APB: setup, then access)"
+  }
+ },
+ "states": {
+  "en": [
+   "off",
+   "on"
+  ],
+  "fill": [
+   "empty",
+   "one",
+   "mid",
+   "almost",
+   "full"
+  ],
+  "mode": [
+   "BLOCK",
+   "DROP",
+   "OVERWRITE",
+   "RESERVED"
+  ],
+  "timeout": [
+   "off",
+   "tiny",
+   "short",
+   "long"
+  ],
+  "wmark": [
+   "off",
+   "low",
+   "mid",
+   "high"
+  ]
+ }
+}

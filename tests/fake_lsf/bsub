@@ -1,0 +1,55 @@
+#!/usr/bin/env python3
+"""A tiny imitation of bsub for the tests: runs job arrays on this machine. FAKE_LSF_KILL=<n> kills element n once."""
+import os
+import re
+import subprocess
+import sys
+import time
+
+a, name, out, cmd, i = sys.argv[1:], "", "/dev/null", [], 0
+while i < len(a):
+    if a[i] == "-J":
+        name, i = a[i + 1], i + 2
+    elif a[i] == "-oo":
+        out, i = a[i + 1], i + 2
+    elif a[i] in ("-q", "-W", "-R", "-P", "-n", "-M"):
+        i += 2
+    else:
+        cmd, i = a[i:], len(a)
+m = re.match(r"(.*)\[(\d+)-(\d+)\]%(\d+)$", name)
+if not m:
+    print("Bad job name. Job not submitted.")
+    sys.exit(255)
+if "-q" in a and a[a.index("-q") + 1] == "nowhere":
+    print("nowhere: No such queue. Job not submitted.")
+    sys.exit(255)
+db = os.environ["FAKE_LSF_DIR"]
+os.makedirs(db, exist_ok=True)
+job = 1000 + len([f for f in os.listdir(db) if f.endswith(".job")])
+open(os.path.join(db, "%d.job" % job), "w").write("%s %s\n" % (m.group(2), m.group(3)))
+if os.fork() == 0:                                               # the "cluster"
+    os.setsid()
+    sys.stdout.flush()
+    null = os.open(os.devnull, os.O_RDWR)
+    for fd in (0, 1, 2):
+        os.dup2(null, fd)
+    todo, live = list(range(int(m.group(2)), int(m.group(3)) + 1)), {}
+    while todo or live:
+        while todo and len(live) < int(m.group(4)):
+            k = todo.pop(0)
+            env = dict(os.environ, LSB_JOBINDEX=str(k), LSB_JOBID=str(job))
+            f = open(out.replace("%I", str(k)), "w")
+            live[k] = subprocess.Popen(cmd, env=env, stdout=f, stderr=f)
+            open(os.path.join(db, "%d.%d" % (job, k)), "w").write("RUN|\n")
+            kill = os.path.join(db, "killed")
+            if os.environ.get("FAKE_LSF_KILL") == str(k) and not os.path.exists(kill):
+                open(kill, "w").close()
+                live[k].kill()
+        for k, p in list(live.items()):
+            if p.poll() is not None:
+                st = "DONE|" if p.returncode == 0 else "EXIT|TERM_MEMLIMIT: job killed after reaching LSF memory usage limit"
+                open(os.path.join(db, "%d.%d" % (job, k)), "w").write(st + "\n")
+                del live[k]
+        time.sleep(0.05)
+    os._exit(0)
+print("Job <%d> is submitted to queue <normal>." % job)

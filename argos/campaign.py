@@ -1,0 +1,271 @@
+"""Measures what the environment can detect, by injecting faults.
+
+training   a sample of faults the agents may look at, to find the blind spots and close them
+exam       a fresh sample nobody has seen, drawn at the time of the exam: the number to show to others"""
+import os
+import random
+import re
+import shutil
+import time
+
+from .cfg import Stop
+from .faults import TEMPORAL, WEIGHT, Maker, edges
+from .ledger import Ledger, lower_bound, today
+from .sim import FIRST_ERROR, Sim, digest
+from .svread import Reader
+
+DETECTED, VISIBLE, ABSORBED, UNEXERCISED = "detected", "visible", "absorbed", "unexercised"
+SETTLED = ("equivalent", "tolerated")        # dispositions that need a reason
+
+
+class Campaign(object):
+    def __init__(self, cfg, quiet=False):
+        self.cfg, self.sim, self.led, self.silent = cfg, Sim(cfg, quiet), Ledger(cfg), None
+        self.seeds = cfg.num("faults", "seeds", 3)
+        self.tries = cfg.num("faults", "tries", 12)
+
+    # -- the pool
+    def pool(self):
+        """All the faults that can be made in the current RTL, and what could not be read."""
+        self.makers, faults, skipped, defines = {}, [], [], self.cfg.words("project", "defines")
+        texts = dict((orig, open(path, errors="replace").read()) for orig, path in self.sim.rtl().items())
+        sharp = edges([Reader(t, defines) for t in texts.values()])
+        for orig, text in texts.items():
+            m = Maker(orig, text, defines, sharp)
+            self.makers[orig] = m
+            faults += m.faults()
+            skipped += [(orig, l, w) for l, w in m.r.skipped]
+        return faults, skipped
+
+    @staticmethod
+    def draw(faults, n, seed):
+        """A weighted draw without replacement: the kinds that look like real bugs come more often."""
+        rnd = random.Random(seed)
+        keyed = [(rnd.random() ** (1.0 / WEIGHT.get(f.kind, 1)), f.key, f) for f in faults]
+        return [f for _, _, f in sorted(keyed, key=lambda k: (-k[0], k[1]))[:n]]
+
+    # -- builds
+    def _write(self, name, chosen, screen):
+        d = os.path.join(self.cfg.work, "injected", name)
+        if os.path.isdir(d):
+            shutil.rmtree(d)
+        os.makedirs(d)
+        out = {}
+        for orig, m in self.makers.items():
+            mine = [f for f in chosen if f.file == orig]
+            out[orig] = os.path.join(d, "%s.%s" % (digest([orig])[:4], os.path.basename(orig)))
+            with open(out[orig], "w") as f:
+                f.write(m.render(mine, screen))
+        return out
+
+    def build(self, chosen, tag):
+        """Builds the screening and the live copy. Faults that do not compile are dropped, and counted."""
+        dropped = []
+        for f, n in zip(chosen, range(1, len(chosen) + 1)):
+            f.num = n
+        for attempt in range(8):
+            names = [("%sscreen" % tag, self._write(tag + "screen", chosen, True)),
+                     ("%slive" % tag, self._write(tag + "live", chosen, False))]
+            errs = self.sim.build(names)
+            bad = set()
+            for name, files in names:
+                if errs[name] is None:
+                    continue
+                back = dict((os.path.basename(p), o) for o, p in files.items())
+                for l in errs[name].splitlines():
+                    if not re.search(r"\*[EF],|^%Error|error", l):
+                        continue
+                    for m in re.finditer(r"([\w.\-]+\.s?vh?)[,:](\d+)", l):
+                        if m.group(1) in back:
+                            bad |= set(id(f) for f in chosen if f.file == back[m.group(1)] and
+                                       abs(f.line - int(m.group(2))) <= (0 if attempt < 4 else 2))
+            if not any(errs[n] for n, _ in names):
+                return chosen, dropped
+            if not bad:
+                k = 0 if errs[names[0][0]] else 1
+                self.sim.build_or_stop(*names[k])
+            dropped += [f for f in chosen if id(f) in bad]
+            chosen = [f for f in chosen if id(f) not in bad]
+            self.sim.farm.note("%d fault(s) do not compile, dropped" % len(bad))
+        raise Stop("the copy with faults still does not compile, see %s/build" % self.cfg.work)
+
+    # -- the measure
+    def screening(self, tag, runs):
+        """Runs the copy with every fault switched off. It says which faults matter in which run (number -> runs), and
+        its pins must be those of the design: otherwise the copy is not faithful."""
+        t0 = time.time()
+        got = self.sim.run(tag + "screen", [(os.path.join(self.base, "screen", self.name(r)), r[0], r[1], r[2]) for r in runs],
+                           "screening")
+        self.typical = max(0.2, (time.time() - t0) * min(self.sim.farm.jobs, len(runs)) / len(runs))
+        seen = {}
+        for r, x in zip(runs, got):
+            if x.status == "none":
+                continue
+            if r[3] != x.pins:
+                raise Stop("%s seed %d: the copy does not behave like the design with every fault off. "
+                           "This is a defect of the tool, please report it." % r[:2])
+            for n in x.seen:
+                seen.setdefault(n, []).append(r)
+        return seen
+
+    def silence(self, tag, runs):
+        """With every fault off, does each pin change as often as in the design?  The changes that last no time count too:
+        they are what a different number of delta cycles would show. Returns [(pin, in the design, in the copy)]."""
+        first = {}
+        for r in runs:
+            first.setdefault(r[0], r)
+        runs, seen = sorted(first.values()), []
+        for build in ("plain", tag + "live", tag + "screen"):
+            seen.append([x.moves for x in self.sim.run(build, [(os.path.join(self.base, "silence", build, self.name(r)), r[0], r[1],
+                         (r[2] + " +ARGOS_MOVES").strip()) for r in runs], "silence", keep=False)])
+        names, out = [p["name"] for p in self.sim.top_ports()], {}
+        for copy in seen[1:]:
+            for a, b in zip(seen[0], copy):
+                for i in a:
+                    if b and a[i] != b.get(i) and abs(a[i] - b.get(i, 0)) > abs(out.get(names[i], (0, 0))[1] - out.get(names[i], (0, 0))[0]):
+                        out[names[i]] = (a[i], b.get(i, 0))
+        self.silent = sorted((p, a, b) for p, (a, b) in out.items()) if all(seen[0]) else None
+        return self.silent
+
+    @staticmethod
+    def name(r):
+        return "%s.%s%s" % (r[0], r[1], "." + digest([r[2]])[:4] if r[2] else "")
+
+    def measure(self, chosen, tag):
+        """Would the regression that has just passed have noticed each of these faults?  First with a few runs of each
+        test, then, for what is left, with all the others."""
+        from .state import State
+        pool = State(self.cfg, self.sim.farm.quiet).pool()
+        chosen, dropped = self.build(chosen, tag)
+        self.base = os.path.join(self.cfg.work, "campaign", tag or "train")
+        if os.path.isdir(self.base):
+            shutil.rmtree(self.base)
+        plain = [r for r in pool if not r[2]]
+        few = min(len(pool), self.seeds * len(set(r[0] for r in plain)), len(plain) or len(pool))
+        self.sim.build_or_stop("plain")
+        if self.silence(tag, pool):
+            self.sim.farm.note("with every fault off, the copy changes more often than the design, for no time: %s" %
+                               ", ".join("%s %d instead of %d" % (p, b, a) for p, a, b in self.silent[:6]))
+        result, kills, used, total = {}, {}, {}, 0
+        for look, runs in enumerate((pool[:few], pool[few:max(few, self.cfg.num("faults", "runs", 200))])):
+            left = set(f.num for f in chosen if result.get(f.num, {}).get("status") != DETECTED)
+            if not runs or not left:
+                break
+            total += len(runs)
+            seen = dict((n, l) for n, l in self.screening(tag, runs).items() if n in left)
+            for f in chosen:
+                if f.num in seen:
+                    random.Random(f.key).shuffle(seen[f.num])
+                    used[f.num] = used.get(f.num, 0) + len(seen[f.num])
+            self.waves(tag, seen, (1, 3, self.tries) if look == 0 else (3, self.tries), result, kills)
+        rows = []
+        for f in sorted(chosen, key=lambda f: f.num):
+            row = f.public()
+            row["file"] = os.path.relpath(f.file, self.cfg.root)
+            row.update(result.get(f.num) or {"status": "noresult" if f.num in used else UNEXERCISED})
+            row["runs"] = used.get(f.num, 0)
+            row["date"] = today()
+            del row["num"]
+            rows.append(row)
+        return rows, dropped, total
+
+    def waves(self, tag, left, sizes, result, kills):
+        """Switches the faults on, one at a time, only in runs where they matter. Most are seen at the first try."""
+        done = dict((n, 0) for n in left)
+        for size in sizes:
+            jobs, who = [], []
+            for n in sorted(left):
+                left[n].sort(key=lambda r: -kills.get(r[0], 0))
+                take = left[n][:max(0, min(size, self.tries) - done[n])]
+                left[n] = left[n][len(take):]
+                done[n] += len(take)
+                for r in take:
+                    jobs.append((os.path.join(self.base, "live", "%d" % n, self.name(r)), r[0], r[1],
+                                 ("%s +ARGOS_FAULT=%d %s" % (r[2], n, FIRST_ERROR)).strip()))
+                    who.append((n, r))
+            if not jobs:
+                continue
+            got = self.sim.run(tag + "live", jobs, "faults", keep=False, typical_s=self.typical, limit=max(15, int(20 * self.typical)))
+            for (n, r), x in zip(who, got):
+                old, at = result.get(n, {}), {"test": r[0], "seed": r[1], "extra": r[2]}
+                if old.get("status") == DETECTED and not (old["by"] == "HANG" and x.status == "fail"):
+                    continue
+                if x.status in ("fail", "hang"):
+                    m = re.match(r"\[([\w.\-/]+)\]", x.msg or "")
+                    result[n] = dict(at, status=DETECTED, by=x.id, req=m.group(1) if m else None, msg=(x.msg or "")[:160])
+                    kills[r[0]] = kills.get(r[0], 0) + 1
+                elif x.status == "pass" and x.pins != r[3]:
+                    result[n] = dict(at, status=VISIBLE)
+                elif x.status == "pass" and "status" not in old:
+                    result[n] = dict(at, status=ABSORBED)
+            for n in list(left):
+                if result.get(n, {}).get("status") == DETECTED or not left[n]:
+                    del left[n]
+
+    # -- training
+    def train(self, sample=None, only=None):
+        faults, skipped = self.pool()
+        known = dict((r["key"], r) for r in self.led.load("faults"))
+        sample = sample or self.cfg.num("faults", "sample", 300)
+        here = dict((f.key, f) for f in faults)
+        if only:
+            chosen = [here[k] for k in only if k in here]
+            if not chosen:
+                raise Stop("none of these faults exists in the current RTL")
+        else:
+            chosen = [here[k] for k in known if k in here]
+            chosen += self.draw([f for f in faults if f.key not in known], max(0, sample - len(chosen)), len(known) + 1)
+        rows, dropped, runs = self.measure(chosen, "")
+        lost = []
+        for r in rows:
+            old = known.get(r["key"], {})
+            for k in ("settled", "reason", "settled_by"):
+                if k in old:
+                    r[k] = old[k]
+            if old.get("status") == DETECTED and r["status"] != DETECTED:
+                r["was"] = "%s in %s/%s" % (old.get("by"), old.get("test"), old.get("seed"))
+                lost.append(r)
+            if r["status"] == DETECTED and r.get("settled"):         # it was declared harmless, and a checker sees it
+                for k in ("settled", "reason", "settled_by"):
+                    r.pop(k, None)
+            known[r["key"]] = r
+        self.led.save("faults", [r for k, r in sorted(known.items()) if k in here])
+        s = summary([r for r in known.values() if r["key"] in here])
+        s.update({"what": "training", "date": today(), "pool": len(faults), "dropped": len(dropped), "runs": runs,
+                  "unread": len(skipped), "time": int(time.time()), "silent": self.silent})
+        if not only:
+            self.led.add("history", s)
+        return rows, s, lost, skipped
+
+    def exam(self, n):
+        """Faults that were never shown to anyone. The result is a rate; the misses then join the training set."""
+        faults, _ = self.pool()
+        known = dict((r["key"], r) for r in self.led.load("faults"))
+        fresh = [f for f in faults if f.key not in known]
+        if len(fresh) < 20:
+            raise Stop("only %d unseen fault(s) left in this RTL: too few for an exam" % len(fresh))
+        chosen = self.draw(fresh, n, "%s%s" % (time.time(), os.getpid()))
+        rows, dropped, runs = self.measure(chosen, "exam_")
+        good = [r for r in rows if r["status"] == DETECTED]
+        ok = [r for r in rows if r["status"] != "noresult"]
+        exam = {"id": self.led.next_id("exams", "EXAM"), "date": today(), "n": len(ok), "detected": len(good),
+                "at_least": round(lower_bound(len(good), len(ok)), 4), "runs": runs, "unseen_pool": len(fresh),
+                "temporal": [len([r for r in good if r["kind"] in TEMPORAL]), len([r for r in ok if r["kind"] in TEMPORAL])],
+                "missed": [r["key"] for r in ok if r["status"] != DETECTED], "time": int(time.time())}
+        self.led.add("exams", exam)
+        for r in rows:
+            r["exam"] = exam["id"]
+            known[r["key"]] = r
+        self.led.save("faults", [r for _, r in sorted(known.items())])
+        return exam, rows
+
+
+def summary(rows):
+    c = {}
+    for r in rows:
+        k = r.get("settled") or r["status"]
+        c[k] = c.get(k, 0) + 1
+    counted = sum(c.get(k, 0) for k in (DETECTED, VISIBLE, ABSORBED, UNEXERCISED))
+    t = [r for r in rows if r["kind"] in TEMPORAL and not r.get("settled")]
+    return {"counts": c, "counted": counted, "detected": c.get(DETECTED, 0),
+            "temporal": [len([r for r in t if r["status"] == DETECTED]), len(t)]}
