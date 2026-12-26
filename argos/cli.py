@@ -25,6 +25,7 @@ HELP = """Argos: agents look for bugs, scripts keep the evidence, humans decide.
 
 Specification
   spec import [<file> --as <document>] | diff | show <clause> | search <text>
+  spec audit [--json] [--questions] [--require-clean]    compare clauses, tables and requirements
   req gaps                   parts of the specification that no requirement quotes
   req add <file.json>        record requirements; each quote is checked against the document
   req skip <unit> --why ..   this part of the text holds no requirement
@@ -134,7 +135,28 @@ def c_spec(cfg, a):
     from .req import Requirements
     from .spec import Spec
     s = Spec(cfg)
-    if a.what == "import":
+    if a.what == "audit":
+        from .spec_audit import audit
+        if not s.docs or s.outdated():
+            raise Stop("import the current specification first: argos spec import")
+        result = audit(Requirements(cfg), a.questions)
+        if a.json:
+            print(json.dumps(result, ensure_ascii=False))
+        else:
+            say("%d units, %d register(s), %d numeric windows, %d symbolic. %d unresolved finding(s)." %
+                tuple(result[k] for k in ("units", "registers", "windows", "symbolic", "pending")))
+            for f in result["findings"]:
+                say("%s %s [%s] %s %s" % (f["id"], f["kind"], f["code"], f["message"], f["question"] or ""))
+                for ref in f["sources"]:
+                    say("  %s §%s  %s" % (ref["doc"], ref["clause"], ref["text"]))
+                if f["answer"]:
+                    say("  Decision: " + f["answer"])
+                    if f["fix"]:
+                        say("  Correct the structured requirements before sign-off.")
+            say("Pattern checks only. Review conditions, symbolic bounds and figures separately.")
+        if a.require_clean and result["pending"]:
+            sys.exit(1)
+    elif a.what == "import":
         files = [cfg.dir(f) for f in a.args] or cfg.spec_files()
         if not files:
             raise Stop("no document: give one, or fill [project] spec")
@@ -158,19 +180,19 @@ def c_spec(cfg, a):
     elif a.what == "diff":
         spec_diff(cfg, s)
     elif a.what == "show":
-        for n in a.args or [c["clause"] for d in s.docs.values() for c in d["clauses"]]:
+        for n in a.args or [None]:
             for doc, d in s.docs.items():
                 for c in d["clauses"]:
-                    if c["clause"] == n or c["clause"].startswith(n + "."):
+                    if n is None or c["clause"] == n or c["clause"].startswith(n + "."):
                         say("%s  %s%s" % (c["clause"], c["title"], "   (%s)" % doc if len(s.docs) > 1 else ""))
                         for u in c["units"]:
                             say("   [%s]%s %s" % (u["id"], " {%s}" % u["tag"] if u.get("tag") else "", u["text"]))
     elif a.what == "search":
         for doc, c, u in s.units():
             if all(w.lower() in u["text"].lower() for w in a.args):
-                say("  [%s] %s" % (u["id"], u["text"]))
+                say("  [%s] %s" % (doc + ":" + u["id"] if len(s.docs) > 1 else u["id"], u["text"]))
     else:
-        raise Stop("spec import | diff | show <clause> | search <text>")
+        raise Stop("spec import | audit | diff | show <clause> | search <text>")
 
 
 def spec_diff(cfg, s):
@@ -216,7 +238,8 @@ def c_req(cfg, a):
             if last != (doc, c["clause"]):
                 last = (doc, c["clause"])
                 say("%s  %s" % (c["clause"], c["title"]))
-            say("   [%s] %s" % (u["id"], u["text"]))
+            unit = doc + ":" + u["id"] if len(rq.spec.docs) > 1 else u["id"]
+            say("   [%s] %s" % (unit, u["text"]))
         if len(gaps) > (a.count or 40):
             say("(%d more)" % (len(gaps) - (a.count or 40)))
     elif a.what == "add":
@@ -238,6 +261,8 @@ def c_req(cfg, a):
             say("%s  %s   [clause %s, %s, risk %s]%s" % (r["id"], r["says"], r["clause"], r["kind"], r.get("risk"),
                                                           "  spec id " + r["tag"] if r.get("tag") else ""))
             q = r["quote"] if isinstance(r["quote"], list) else [r["quote"]]
+            if r.get("scope") or len(rq.spec.docs) > 1:
+                say("  document: %s  scope: %s" % (r.get("doc"), r.get("scope", "default")))
             say(*['  specification: "%s"' % x for x in q])
             if r.get("latency"):
                 l = r["latency"]
@@ -969,7 +994,8 @@ def main(argv=None):
     cmd("next", c_next, A("--count", type=int, default=5), A("--role"))
     cmd("auto", c_auto, A("--plan", action="store_true"))
     cmd("status", c_status)
-    cmd("spec", c_spec, what, rest, A("--as", dest="as_"))
+    cmd("spec", c_spec, what, rest, A("--as", dest="as_"), A("--questions", action="store_true"),
+        A("--json", action="store_true"), A("--require-clean", action="store_true"))
     cmd("req", c_req, what, rest, why, by, n)
     cmd("events", c_events, what, rest)
     cmd("question", c_question, what, rest, A("--clause"), A("--text"), by, req, A("--all", action="store_true"))

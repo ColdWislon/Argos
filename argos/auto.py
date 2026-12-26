@@ -11,7 +11,7 @@ from .guard import guard
 from .plan import Task, tasks
 from .wall import consume_guard
 
-SPECIALISTS = ("reader", "second-reader", "oracle", "stimulus", "hunter", "skeptic", "saboteur")
+SPECIALISTS = ("reader", "spec-reviewer", "second-reader", "oracle", "stimulus", "hunter", "skeptic", "saboteur")
 # Never pass text from a task, specification, simulator or model to a shell.
 SCRIPTS = {"argos " + cmd: cmd.split() for cmd in
            ("spec import", "doctor", "retry", "regress", "train", "sabotage run", "cross go", "exam")}
@@ -31,7 +31,7 @@ def queue(cfg):
     def priority(t):
         if t.who == "script" and t.todo == ["argos spec import"]:
             return 0
-        if t.who in ("reader", "second-reader"):
+        if t.who in ("reader", "spec-reviewer", "second-reader"):
             return 1
         return 2
     return sorted(work, key=priority), people

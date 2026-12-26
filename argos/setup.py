@@ -145,7 +145,7 @@ def copilot_agent(h, body, where=""):
     if h["name"] == "lead":
         from .auto import SPECIALISTS
         out.append("agents: [%s]" % ", ".join(SPECIALISTS))
-    if h["name"] in ("second-reader", "skeptic", "hunter"):
+    if h["name"] in ("second-reader", "spec-reviewer", "skeptic", "hunter"):
         out += ["# Give this agent another model than the reader and the oracle, from another vendor if you can:",
                 "# model: ['<name in your model picker>']"]
     out += ["hooks:", "  PreToolUse:", "    - type: command", "      timeout: 60"]

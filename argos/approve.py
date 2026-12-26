@@ -50,9 +50,11 @@ class Approvals(object):
                 q = r["quote"] if isinstance(r["quote"], list) else [r["quote"]]
                 t = r.get("latency")
                 lines = ["clause %s: \"%s\"" % (r["clause"], " ... ".join(q)), "reads as: " + r["says"]]
+                if r.get("scope"):
+                    lines.append("scope: " + r["scope"])
                 if t:
                     lines.append("timing: from %s to %s, %s to %s cycles" % (t.get("from"), t.get("to"), t.get("min"), t.get("max")))
-                out[r["id"]] = (lines, [r.get(k) for k in ("quote", "says", "kind", "latency", "events", "states", "example")])
+                out[r["id"]] = (lines, [r.get(k) for k in ("quote", "says", "kind", "latency", "events", "states", "example")] + ([r["scope"]] if r.get("scope") else []))
         elif gate == "impossible":
             cr = Crossings(self.cfg)
             count, triples = {}, {}

@@ -258,7 +258,7 @@ python3 -m argos spec import
 ```
 
 - **Claude Code**: run `claude` once in this folder and accept the trust dialog, then `claude --agent lead`, or `--agent guide`.
-- **VS Code with Copilot** — Open the folder containing `.github/agents` and `argos.cfg`. Review the hooks before trusting the folder. Choose `lead` or `guide` in Copilot Chat. The lead calls the seven subagents. Ask `lead` to run `python3 -m argos guard --agent` before starting verification. For `guide` use `python3 -m argos guard --agent guide`. If the hook is inactive, check Workspace Trust and `chat.useHooks`, then open a new chat. Older VS Code versions may also offer `chat.useCustomAgentHooks`. Enable it if present. `setup` leaves existing VS Code settings and tasks untouched.
+- **VS Code with Copilot** — Open the folder containing `.github/agents` and `argos.cfg`. Review the hooks before trusting the folder. Choose `lead` or `guide` in Copilot Chat. The lead calls the eight subagents. Ask `lead` to run `python3 -m argos guard --agent` before starting verification. For `guide` use `python3 -m argos guard --agent guide`. If the hook is inactive, check Workspace Trust and `chat.useHooks`, then open a new chat. Older VS Code versions may also offer `chat.useCustomAgentHooks`. Enable it if present. `setup` leaves existing VS Code settings and tasks untouched.
 - **Copilot CLI**: run `copilot --agent lead` once and trust the folder.
 
 To look at the demo first, without a simulator:
@@ -294,6 +294,7 @@ The agent does not report your answer. A hook keeps the question that was on you
 |---|---|---|
 | lead | runs `argos auto` and delegates one assignment at a time | |
 | reader | specification to requirements | RTL |
+| spec-reviewer | conflicting clauses, figures and tables | RTL, environment |
 | second-reader | the same examples, with another model | RTL, environment, first answers |
 | oracle | model, checks, events to cross | RTL |
 | stimulus | operations, crossings, long runs | the files of the checks, for writing |
@@ -301,6 +302,68 @@ The agent does not report your answer. A hook keeps the question that was on you
 | skeptic | refutes claims, or proves that a fault is harmless | the hunters' notes |
 | saboteur | breaks one requirement at a time | environment |
 | guide | tells you the result, brings you the decisions, starts a project | the files, for writing |
+
+## Review the specification before testing
+
+Run these commands from the configured project.
+
+~~~sh
+python3 -m argos spec import
+python3 -m argos spec audit
+python3 -m argos spec audit --questions
+python3 -m argos decide questions
+python3 -m argos spec audit --json --require-clean
+~~~
+
+The plain audit is read-only. The **Spec quality** tab and the JSON report show the source documents, clauses, quotations, review status and answers. The audit compares these explicit patterns across imported documents.
+
+- Register tables with Register, Offset, Width and Reset columns, with byte offsets and widths in bits. Address aliases need review. A Mode, Bank, Target or Scope column separates maps. A sentence such as “[SDR] CTRL resets to 0x00.” can be compared with the SDR table.
+- Numeric From, To, Min, Max timing tables, “START -> ACK: 1 to 3 cycles” and structured requirement latency windows with matching endpoints and scope. Fixed symbolic delays are counted separately.
+- Opposite priority statements, explicit undefined behavior, simultaneous events and figures for manual review. Matching examples with incompatible output values are flagged.
+
+Use the document name in the requirement's **doc** field and a consistent **scope** string to distinguish modes, targets and clock domains. Reuse an explicit requirement ID when correcting it. The audit uses exact context labels. It cannot establish logical equivalence of free text, recover missing PDF table headers or interpret diagram pixels. Review the original sources.
+
+The automatic plan assigns new findings to **spec-reviewer**. The reviewer can inspect sources and raise questions. Humans decide which rule applies. Running **spec audit --questions** again reuses questions for unchanged findings. Unresolved findings block sign-off, the blind exam and automatic progression to writing checks. Manual simulations remain available for diagnosis. A human answer can clarify prose. Conflicting structured examples and timing windows must also be corrected. **--require-clean** exits with status 1 while findings remain unresolved. It does not assert that every clause was understood or approved.
+
+## Optional project monitor
+
+Keep protocol knowledge in the verification project. Derive the transaction decoder, state transitions, checks and scenario names from the approved specification. Argos can collect their results alongside the existing pin checks. It does not import the project checker or interpret its protocol.
+
+Add a **[monitor]** section only when the simulation produces a monitor record. The example below runs a project checker after a successful simulation. The bench writes a trace at the path passed in **+TRACE**. A bench can also write the JSON directly.
+
+~~~ini
+[sim]
+run = {build}/simv {args} +TRACE={dir}/trace.txt > {log} 2>&1
+      && python3 "$ARGOS_ROOT/tb/checker.py" "{dir}/trace.txt" "{dir}/monitor.json"
+
+[monitor]
+name = Stream handshake
+sources = tb/checker.py
+require = accepted stall
+
+[wall]
+checks = tb/checker.py
+~~~
+
+List the checker and its dependencies outside the HDL file list in **sources**. Their contents and the required scenarios are part of the evidence fingerprint. The same role restrictions protect these files even outside the bench directory. List any additional protected checks in **[wall] checks**. Omit **[monitor]** for the standard flow.
+
+The run command writes **monitor.json** in its own run directory. The file below describes a completed check with no violation.
+
+~~~json
+{
+  "complete": true,
+  "events": {"accepted": 8, "stall": 2},
+  "peaks": {"Queue depth": 3},
+  "failure": null
+}
+~~~
+
+- **events** holds nonnegative integer counts. At least one event must have been observed. Choose event names and what counts as a complete scenario in the project checker. Argos sums counts from passing runs and requires a positive count for every name in **require** before the blind exam or sign-off.
+- **peaks** is optional. The report shows the highest value of each named measurement across passing runs.
+- For a verified violation, set **failure** to an object such as **{"id":"UNSTABLE","msg":"Payload changed (cycle 7)"}**. Write the completed record and exit successfully so Argos can distinguish the violation from a tool error. Preserve the simulator's exit code on simulator failure.
+- If the checker cannot finish, write **{"complete":false,"error":"Trace interrupted"}**. A missing, incomplete or malformed record makes an otherwise passing run inconclusive. Such a run contributes no coverage and cannot prove fault detection.
+
+The **Tests** tab and **result.json** show the project measurements. Keep requirement-level evidence and independent pin checks for behavior the monitor cannot observe.
 
 ## When the specification changes
 

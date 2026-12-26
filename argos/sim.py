@@ -46,7 +46,10 @@ class Run(object):
         self.checks, self.pins, self.seen, self.cycles, self.moves = {}, None, [], 0, {}
 
     def short(self):
-        return {"status": self.status, "id": self.id, "sig": self.sig, "msg": (self.msg or "")[:300], "why": self.why}
+        data = {"status": self.status, "id": self.id, "sig": self.sig, "msg": (self.msg or "")[:300], "why": self.why}
+        if hasattr(self, "monitor"):
+            data["monitor"] = self.monitor
+        return data
 
     def fault_verdict(self):
         """A simulator failure alone cannot establish that the bench caught a fault."""
@@ -212,6 +215,8 @@ def digest(paths, root=None):
 class Sim(object):
     def __init__(self, cfg, quiet=False):
         self.cfg, self.farm = cfg, Farm(cfg, quiet)
+        from .monitor import settings
+        self.monitor = settings(cfg)
         self.need_evidence = cfg.flag("sim", "evidence", True)
         self.limit = cfg.num("sim", "timeout_s", 1800)
         self._list = None
@@ -394,6 +399,9 @@ class Sim(object):
             raise Stop("incomplete %s batch: expected %d return codes, received %d" % (label, len(jobs), len(codes)))
         for pos, (d, _), code in zip(positions, jobs, codes):
             out[pos] = verdict(d, code, self.need_evidence)
+            if self.monitor is not None:
+                from .monitor import apply
+                apply(out[pos])
         if not keep:
             for r in out:
                 if r.fault_verdict() != "noresult":

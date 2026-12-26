@@ -30,7 +30,7 @@ def load_json(path):
 
 def core(r):
     """What a check is written from. If it changes, the check must be looked at again."""
-    return json.dumps([r.get(k) for k in ("quote", "says", "kind", "latency", "events", "states")], sort_keys=True)
+    return json.dumps([r.get(k) for k in ("quote", "says", "kind", "latency", "events", "states", "scope", "doc")], sort_keys=True)
 
 
 class Requirements(object):
@@ -80,6 +80,10 @@ class Requirements(object):
                 bad.append("unknown %s %s. Declare them first with 'argos events set'" % (k, ", ".join(unknown)))
         if r["kind"] == "timing" and not r.get("latency"):
             bad.append('a timing requirement needs "latency": {"min": n, "max": n, "from": "...", "to": "..."}')
+        if "scope" in r and not (isinstance(r["scope"], str) and r["scope"].strip()):
+            bad.append("scope must be a non-empty string")
+        if "latency" in r and r["latency"] is not None and not isinstance(r["latency"], dict):
+            bad.append("latency must be an object")
         ex = r.get("example")
         if ex is not None and not (isinstance(ex, dict) and ex.get("when") and isinstance(ex.get("then"), dict)):
             bad.append('example must be {"given": "...", "when": "...", "then": {"observable": value}}')
@@ -94,10 +98,13 @@ class Requirements(object):
                 refused.append((r.get("id") or r.get("says", "?")[:60], bad))
                 continue
             good.append(r)
-        n = max([int(re.sub(r"\D", "", i) or 0) for i in list(known) + [d["id"] for d in self.led.load("dropped")]] or [0])
+        reserved = list(known) + [r["id"] for r in good if r.get("id")]
+        n = max([int(re.sub(r"\D", "", i) or 0) for i in reserved + [d["id"] for d in self.led.load("dropped")]] or [0])
         for r in good:
             if not r.get("id"):
-                same = [x for x in known.values() if x["units"] == r["units"] and norm(x["says"]) == norm(r["says"])]
+                same = [x for x in known.values() if x.get("doc") == r["doc"] and x.get("scope") == r.get("scope")
+                        and x["units"] == r["units"] and norm(x["says"]) == norm(r["says"])
+                        and all(x.get(k) == r.get(k) for k in ("kind", "example", "latency"))]
                 if same:
                     r["id"] = same[0]["id"]
                 else:
@@ -236,7 +243,7 @@ class Requirements(object):
         for r in self.all:
             ex = r.get("example")
             if ex and not r.get("reading"):
-                out.append({"id": r["id"], "clause": r["clause"], "given": ex.get("given", "after reset"),
+                out.append({"id": r["id"], "clause": r["clause"], "doc": r.get("doc"), "scope": r.get("scope"), "given": ex.get("given", "after reset"),
                             "when": ex["when"], "then": dict((k, "?") for k in ex["then"])})
         return out
 

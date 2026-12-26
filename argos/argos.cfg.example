@@ -71,6 +71,12 @@ rounds   = 6
 min_hits = 10                            ; a crossing seen fewer times than this is not verified
 min_runs = 3                             ; and in at least this many different runs
 
+# Optional project checker. The run command must produce {dir}/monitor.json.
+# [monitor]
+# name = Transaction checks
+# sources = tb/checker.py
+# require = normal boundary recovery
+
 [coverage]
 # Optional integer percentages. An absent configured metric keeps the report incomplete.
 # branch = 90

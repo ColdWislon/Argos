@@ -337,3 +337,6 @@ details{margin-top:16px}summary{cursor:pointer;color:var(--link);font-weight:600
   .bars{grid-template-columns:minmax(0,1fr) auto}.bars .bar{grid-column:1/-1;margin-bottom:5px}.bug{padding:18px 16px 20px}.facts,.facts.wide,.picked .facts{grid-template-columns:minmax(0,1fr)}.facts dd{border-top:0;padding-top:0}.chat{grid-template-columns:minmax(0,1fr)}}
 @media (prefers-reduced-motion:reduce){*{transition:none!important}}
 @media print{.rail,.advice,.tools,.pick,.cmd button,.btn{display:none!important}#app{display:block}.panel,.panel[hidden]{display:block!important;padding:0 0 30px}body{background:#fff}.review{display:block}.review section{break-inside:avoid}.review header select,.review .seg{display:none}.review .owner[hidden],.review details[hidden]{display:block!important}}
+.findings article{margin:18px 0;padding-top:14px;border-top:1px solid var(--line);overflow-wrap:anywhere}
+.findings blockquote{margin:10px 0;padding:4px 14px;border-left:3px solid var(--line);font-size:.94rem}
+.findings blockquote p{margin:4px 0}

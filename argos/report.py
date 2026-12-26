@@ -62,8 +62,8 @@ def collect(cfg):
         around = ev.req_cell.get(r["id"], {})
         reqs.append({
             "id": r["id"], "state": j["state"], "clause": r["clause"], "kind": r["kind"], "risk": r.get("risk", "medium"), "says": r["says"], "quote": q,
-            "tag": r.get("tag"), "how": r.get("how"), "latency": r.get("latency"), "reading": r.get("reading"), "bugs": j["bugs"], "questions": j["questions"],
-            "steps": s.steps(r, j), "stale": [m for m in j["missing"] if "changed" in m], "n": j["n"],
+            "doc": r.get("doc"), "scope": r.get("scope"), "tag": r.get("tag"), "how": r.get("how"), "latency": r.get("latency"), "reading": r.get("reading"), "bugs": j["bugs"], "questions": j["questions"],
+            "steps": s.steps(r, j), "stale": [m for m in j["missing"] if "changed" in m or "finding" in m], "n": j["n"],
             "checks": sorted(((k, v[0]) for k, v in j["checks"].items()), key=lambda t: -t[1])[:8],
             "code": c.code.get(r["id"], [])[:12], "events": [e for e in r.get("events", []) if e in base],
             "seen": [y for k in sorted(around) if k in at for y in (at[k], around[k])]})
@@ -108,7 +108,7 @@ def collect(cfg):
         "events": dict((n, v["says"]) for n, v in cr.events.items()), "base": base,
         "cells": {"names": cells, "runs": [ev.cell_runs.get(n, 0) for n in cells], "count": [ev.cells.get(n, 0) for n in cells], "status": [c.table[n][0] for n in cells],
                   "why": [reasons.index(why[n]) if why.get(n) else -1 for n in cells]}, "reasons": reasons,
-        "coverage": s.coverage, "triples": cr.triples,
+        "audit": s.audit, "monitor": s.monitor, "coverage": s.coverage, "triples": cr.triples,
         "cross": s.cross, "need": [cr.need, cr.need_runs], "states": cr.states, "in_state": states, "moves": sorted(ev.moves.items()),
         "runs": list(s.simulations()), "counts": s.runs, "cycles": ev.cycles, "checks": sum(j["n"] for j in s.judged),
         "strange": [{"sig": k, "msg": v[0], "runs": len(v[1]), "bug": v[2], "replay": "python3 -m " + st.replay(v[1][0])} for k, v in s.signatures.items()],

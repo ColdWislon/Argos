@@ -70,6 +70,28 @@ with sync_playwright() as p:
             if link.count():
                 link.click()
                 pg.locator(".picked a[href='#triples']").wait_for(state="visible")
+        if pg.locator("#spec-audit").count():
+            pg.click("#t-quality")
+            pg.locator("#spec-audit").wait_for(state="visible")
+            findings = pg.locator(".findings article")
+            if findings.count():
+                total = findings.count()
+                chooser = pg.get_by_role("combobox", name="Filter specification findings")
+                chooser.select_option(label="Open")
+                pending = findings.count()
+                chooser.select_option(label="Resolved")
+                if pending + findings.count() != total or findings.locator("blockquote").count() < findings.count():
+                    bad.append(name + ": inconsistent audit filters or missing citations")
+                chooser.select_option(label="All")
+                source = findings.locator('a[href^="#u-"]').first
+                if source.count():
+                    source.click()
+                    pg.locator("#spec").wait_for(state="visible")
+                    if not pg.evaluate("!!document.getElementById(decodeURIComponent(location.hash.slice(1)))"):
+                        bad.append(name + ": citation did not open the correct source")
+        if pg.locator("#monitor").count():
+            pg.click("#t-tests")
+            pg.locator("#monitor").wait_for(state="visible")
         for t in tabs:
             pg.click("#" + t)
             pg.wait_for_timeout(120)

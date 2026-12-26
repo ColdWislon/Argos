@@ -25,6 +25,7 @@ Put the requirements of one clause in a JSON file, then `python3 -m argos req ad
 - `says`: one thing that can be true or false at the pins. If you need "and", you probably have two requirements.
 - `kind`: function, timing, register, reset, error, interface, limit or configuration.
 - `latency`: compulsory for `timing`. Count from one visible event to another. `min` and `max` in cycles, or the name of a register.
+- Supply `doc` when multiple documents share a clause number. Use a consistent `scope` for each distinct mode, target, bank or clock domain. Include the relevant operating conditions in `given`. Run `argos spec audit` before writing checks. Ask about ambiguous priorities, contradictory values or missing diagram annotations.
 - `events`, `states`: the names of `argos events list`. They decide which crossings in time this requirement will be verified with. Leave them out only if the list does not exist yet, and add them later.
 - `example`: a concrete case with numbers. Choose the delicate one, not the easy one. Another reader will answer it without seeing your values.
 - `risk`: high when a mistake would be hard to see, or expensive.

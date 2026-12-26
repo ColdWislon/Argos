@@ -18,6 +18,10 @@ A scoreboard that compares transactions cannot tell which of two events came fir
 
 With an existing transaction-level environment, add this cycle monitor next to it. Start with the outputs that have the simplest rule (ready, irq, error), then the registers.
 
+## Project-specific transactions
+
+Derive the transaction types, identities, state machines, operating modes, timing limits and coverage goals from this project's approved requirements. Keep the decoder, rules and tests in the verification project. If the project uses the optional `[monitor]` section, export the results to `monitor.json` in the run directory using the format in the README. Declare any checker sources outside the HDL file list in `[monitor] sources` and protect them with `[wall] checks`. Ask the owner to apply configuration changes. Keep the cycle checks and requirement evidence in place.
+
 ## Recording evidence
 
 ```systemverilog

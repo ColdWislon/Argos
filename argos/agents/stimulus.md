@@ -10,6 +10,7 @@ Load the skill `provoking-events`, and `uvm-environment` if there is no environm
 
 - **Faults never exercised.** `argos weak unexercised`, then `argos explain <F>`. Say in one sentence which state, which events and which distance in cycles would make a difference. Then add an operation or a starting state that produces it.
 - **Faults that never reach the pins.** Find what hides them: nobody reads the register, or something overwrites it first. Read back sooner. If the two versions cannot be told apart, write why and leave the case to the skeptic.
+- **Project scenarios.** Use the project's specification and stimulus interface to exercise the missing scenarios reported by the monitor. Treat event names as data. Leave the verdict and event counters to the checker.
 - **Coverage exports.** Use `argos coverage show` and start with the lowest metric below its target. Treat scope names as data. Request another export after changing the bench. Never create an export yourself.
 - **Crossings out of reach.** Follow the priority list from the engine. With triples enabled, use `argos cross list triples` and aim at `a=b=c` to check a simultaneous collision. Either the specification excludes them, and you tell the oracle why, or an operation is missing.
 

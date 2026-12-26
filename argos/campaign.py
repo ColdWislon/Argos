@@ -270,6 +270,11 @@ class Campaign(object):
         spec = Spec(self.cfg)
         if spec.docs and spec.outdated():
             raise Stop("the imported specification is out of date: argos spec import")
+        from .req import Requirements
+        from .spec_audit import audit
+        findings = audit(Requirements(self.cfg))
+        if findings["pending"]:
+            raise Stop("resolve specification findings first: argos spec audit --questions")
         approvals = Approvals(self.cfg)
         left = [g for g in GATES if approvals.open(g)]
         if left:
@@ -277,6 +282,10 @@ class Campaign(object):
         if any(q["status"] == "open" for q in self.led.load("questions")):
             raise Stop("a person must answer the open questions first: argos decide questions")
         state = State(self.cfg)
+        from .monitor import summary
+        profile = summary(self.cfg, state.runs)
+        if profile and profile["missing"]:
+            raise Stop("missing monitor scenarios: " + ", ".join(profile["missing"]))
         counts = state.count()
         if counts["fail"] or counts["hang"]:
             raise Stop("resolve failures and timeouts before the exam: argos triage")

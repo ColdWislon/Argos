@@ -20,6 +20,10 @@ class State(object):
         inputs = [build, cfg.get("sim", "run", ""), self.sim.need_evidence, digest(Spec(cfg).sources(), cfg.root)]
         if cfg.flag("crossings", "triples"):
             inputs.append("ARGOS_TRIPLES")
+        if self.sim.monitor is not None:
+            from .monitor import VERSION
+            monitor = self.sim.monitor
+            inputs.append(["monitor", VERSION, monitor["required"], digest(monitor["sources"], cfg.root)])
         self.stamp = hashlib.sha256(json.dumps(inputs).encode()).hexdigest()
         self.path = os.path.join(cfg.work, "evidence", self.stamp + ".json")
         self.runs, self.ev, self.trained, self.links = {}, Evidence(), None, {}

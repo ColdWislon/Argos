@@ -18,6 +18,7 @@ from argos.heard import HOME  # noqa: E402
 RAW = r"(?:^|[\s;|&(/])(xrun|irun|xmsim|xmvlog|xmelab|imc|vmanager|vsim|vcs|verilator|jg|jaspergold|bsub|bkill|bmod)\b"
 # subcommands of argos that show neither the RTL nor who is who in a question
 BLIND = {"reader": ("spec", "req", "question", "help", "events", "next"),
+         "spec-reviewer": ("spec", "question", "help"),
          "second-reader": ("spec", "req", "help"),
          "oracle": ("spec", "req", "question", "help", "events", "ask", "answer", "run", "regress", "cross", "next", "hunt"),
          "saboteur": ("spec", "req", "help", "sabotage", "next")}
@@ -52,12 +53,13 @@ class Wall(object):
     def __init__(self, cfg, role):
         self.cfg, self.role = cfg, role
         w, l = cfg.work, cfg.ledger
-        tb = [cfg.dir(p) for p in cfg.words("wall", "environment", "tb")]
+        monitors = [cfg.dir(p) for p in cfg.words("monitor", "sources")]
+        tb = [cfg.dir(p) for p in cfg.words("wall", "environment", "tb")] + monitors
         dirs = sorted(set(os.path.dirname(f) for f in cfg.rtl_files()))
         store = sorted(set(x for d in dirs for x in stores(d)))      # Git and SVN keep a copy of the design there
         dirs = [d for d in dirs if not self.holds(d, tb + cfg.spec_files() + [cfg.path])]       # a flat repository: close the files, not the folder
         rtl = dirs + cfg.rtl_files()
-        self.checks = [cfg.dir(p) for p in cfg.words("wall", "checks", "")]
+        self.checks = [cfg.dir(p) for p in cfg.words("wall", "checks", "")] + monitors
         secret = [os.path.join(w, "sealed"), os.path.join(l, "sealed")]
         copies = [os.path.join(w, x) for x in ("injected", "rtl_fixed", "build", "ask", "campaign")]
         about_rtl = [os.path.join(l, x) for x in ("faults.jsonl", "hunts.jsonl", "bugs.jsonl", "fixes", "exams.jsonl")]
@@ -68,7 +70,9 @@ class Wall(object):
             self.never_read.append(automatic)                     # simulation logs may disclose the design or the checks
         if role == "second-reader":
             self.never_read += [l] + tb
-        if role in ("reader", "second-reader", "oracle"):
+        if role == "spec-reviewer":
+            self.never_read += tb + [w] + [os.path.join(l, x) for x in ("requirements.jsonl", "questions.jsonl")]
+        if role in ("reader", "second-reader", "oracle", "spec-reviewer"):
             self.never_read += rtl + store + copies + about_rtl
         if role == "saboteur":
             self.never_read += tb + [w] + about_rtl
@@ -108,6 +112,8 @@ class Wall(object):
             cmd = " ".join(strings(args.get("command", args) if isinstance(args, dict) else args))
             return self.command(cmd)
         if WRITE.search(tool):
+            if self.role == "spec-reviewer":
+                return "record findings with argos spec audit --questions or argos question add"
             text = " ".join(strings(args))
             for f in re.findall(r"\*\*\* (?:Update|Add|Delete) File: (.+)", text):
                 got.append(("patch", f if os.path.isabs(f) else os.path.join(cwd, f)))
@@ -154,6 +160,10 @@ class Wall(object):
         if self.role in BLIND:
             m = re.match(r"^\s*(?:cd \S+ && )?(?:python3?(?:\.\d+)? -m argos|(?:\./|\S*/)?argos)\s+(?:-c \S+ )?(\S+)[^;&|`$<>\n]*$", cmd)
             if m and m.group(1) in BLIND[self.role]:
+                if self.role == "second-reader" and re.search(r"\bspec\s+audit\b", cmd):
+                    return "audit includes answers from the first reader"
+                if self.role == "spec-reviewer" and not re.match(r"(?:spec\s+(?:show|diff|search|audit)|question\s+(?:list|add)|help)\b", cmd[m.start(1):]):
+                    return "only inspect the specification and raise questions"
                 if self.role == "second-reader" and not re.search(r"\bargos\b.*\s(spec\s|req\s+(quiz|grade)\b|help)", cmd):
                     return "the answers of the first reader are closed to you: use argos spec, argos req quiz and argos req grade"
                 if self.role == "oracle" and re.search(r"\shunt\s+(?!close\b)", cmd):
@@ -182,7 +192,8 @@ class Wall(object):
             if self.checks and self.inside(p, self.checks):
                 return "%s holds the checks: only the oracle, who has not seen the RTL, may change them" % r
             return "%s must not be changed by an agent" % r
-        return {"reader": "you read the specification, not the design: %s is closed to you",
+        return {"spec-reviewer": "audit the specification independently: %s is closed to you",
+                "reader": "you read the specification, not the design: %s is closed to you",
                 "second-reader": "you answer from the specification alone: %s is closed to you",
                 "oracle": "the checks come from the specification alone: %s is closed to you",
                 "saboteur": "you must not know how the environment looks for faults: %s is closed to you",

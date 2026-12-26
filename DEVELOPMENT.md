@@ -79,6 +79,8 @@ The list "Never run" in `README.md`. First of all: Xcelium, a real LSF farm, and
 
 ## Repeat the advanced HDL checks
 
+Run `python3 dev/check_i3c.py` with Verilator on PATH for the two-target SDR profile. The script checks the passing regression, two deliberate protocol violations and the report. Run `python3 -m unittest discover dev/i3c` for its decoder tests. The project-specific rules stay in dev/i3c, outside the engine and installer. The core suite separately exercises the same monitor format with a streaming handshake checker.
+
 Run `python3 dev/check_hdl.py` with Verilator on PATH. This compiles a standalone SystemVerilog fixture in a temporary directory. It emits measured comparisons in the Argos evidence format and uses the summary fields understood by the log reader. The UVM demo is a separate integration test.
 
 For Xcelium use `python3 dev/check_hdl.py --sim xcelium`. To submit the isolated fixture on LSF, add `--lsf QUEUE --shared /absolute/shared/work`. The selected queue must have access to the simulator, the shared folder and this checkout. Only use the LSF option when authorized to submit several builds and simulations. These two backends still need a real site test.

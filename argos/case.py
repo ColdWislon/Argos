@@ -15,6 +15,14 @@ def times(n, what):
 class Case(object):
     def __init__(self, cfg):
         self.cfg, self.led, self.rq, self.st, self.cr = cfg, Ledger(cfg), Requirements(cfg), State(cfg), Crossings(cfg)
+        from .spec_audit import audit
+        self.audit = audit(self.rq)
+        self.findings = {}
+        for f in self.audit["findings"]:
+            if not f["resolved"]:
+                for ref in f["sources"]:
+                    key = ref.get("req") or (ref["doc"], ref["unit"])
+                    self.findings.setdefault(key, {})[f["id"]] = f
         self.code = implemented(cfg)
         self.faults = self.led.load("faults")
         self.trained = self.st.trained == "yes" and all(self.st.current_fault(f) for f in self.faults)
@@ -46,6 +54,13 @@ class Case(object):
         viol = [f for f in self.faults if f.get("kind") == "violation" and f.get("req") == i and self.st.current_fault(f)]
         bugs = [b for b in self.bugs if b["req"] == i]
         qs = [q for q in self.questions if q["status"] == "open" and q.get("req") == i]
+        affected = dict(self.findings.get(i, {}))
+        for unit in r.get("units", []):
+            affected.update(self.findings.get((r.get("doc"), unit), {}))
+        for f in affected.values():
+            miss.append("specification finding %s needs %s" % (f["id"], "a correction" if f["fix"] else "an answer"))
+            if f["question"] and not f["answer"] and not any(q["id"] == f["question"] for q in qs):
+                qs.append({"id": f["question"]})
         if i in self.stale:
             miss.append("clause %s changed since this requirement was written" % r["clause"])
         if r.get("recheck"):

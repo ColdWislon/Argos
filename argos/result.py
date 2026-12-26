@@ -130,6 +130,9 @@ class Result(object):
         self.decisions = sum(self.items.values()) + len(c.questions)
         from .coverage import current
         self.coverage = current(cfg, c.st.stamp)
+        from . import monitor
+        self.audit = c.audit
+        self.monitor = monitor.summary(cfg, c.st.runs)
         self.proof = self._proof()
         self.tasks = tasks(cfg, 99, c.st)
         self.left = self._left()
@@ -228,6 +231,17 @@ class Result(object):
                 value="%d of %d detected" % (ex["detected"], ex["n"]) if now else "out of date" if ex else "not yet"),
         ]
 
+        findings = self.audit["findings"]
+        if findings:
+            proofs.insert(1, row("quality", "Have the specification findings been answered?", "specification findings answered",
+                                 len(findings) - self.audit["pending"], len(findings),
+                                 "Unresolved contradictions and review requests need a decision before sign-off.",
+                                 "Pattern checks cannot prove completeness or interpret diagrams.", "quality"))
+        if self.monitor and self.monitor["required"]:
+            n = len(self.monitor["required"])
+            proofs.append(row("monitor", "Were all required monitor scenarios observed?", "Project scenarios",
+                              n - len(self.monitor["missing"]), n, "Only passing monitor traces count.",
+                              "Only events reported by the project checker are measured.", "tests"))
         cov = self.coverage
         if cov["goals"]:
             required = [r for r in cov["rows"] if r["goal"]]
@@ -251,7 +265,7 @@ class Result(object):
             out["you"].append({"text": "Decide on %s: %s" % (times(len(groups(self.cfg, True)), "card"),
                                                              listed(["%d %s" % (n[k], TOLD[k][0 if n[k] == 1 else 1]) for k in KINDS if n[k]])),
                                "do": ["argos decide"], "ask": "What waits for me?", "to": "decide"})
-        where = {"reader": "spec", "second-reader": "spec", "oracle": "spec", "hunter": "bugs", "skeptic": "bugs", "saboteur": "spec", "stimulus": "timing"}
+        where = {"spec-reviewer": "quality", "reader": "spec", "second-reader": "spec", "oracle": "spec", "hunter": "bugs", "skeptic": "bugs", "saboteur": "spec", "stimulus": "timing"}
         for t in self.tasks:
             if t.who == "person":
                 if t.todo == ["argos coverage stamp"]:
@@ -288,6 +302,9 @@ class Result(object):
         if self.runs["none"]:
             title = "Not ready: %s without a verdict" % times(self.runs["none"], "simulation")
             return "incomplete", title, ["Run argos retry to replay the simulations without a verdict."] + ([rest] if rest else [])
+        if self.audit["pending"]:
+            return "incomplete", "Specification review required", [
+                "%s unresolved. Run argos spec audit to read the cited sources." % times(self.audit["pending"], "finding")]
         if not c.rq.all:
             return "incomplete", "Nothing is verified yet: the specification must be read first", [
                 "The agents turn it into requirements, and you accept them before any check is written."]
@@ -381,7 +398,7 @@ class Result(object):
                  "masked": bool(b.get("masked")), "replay": replay(b), "report": "index.html#" + b["id"]} for b in self.open]
         return {"name": self.cfg.name, "date": today(), "title": self.title, "why": self.why, "holds": self.holds,
                 "proof": self.proof, "left": self.left, "ready": self.ready, "verdict": self.verdict,
-                "coverage": self.coverage, "crossings": self.cross,
+                "audit": self.audit, "monitor": self.monitor, "coverage": self.coverage, "crossings": self.cross,
                 "stamp": self.case.st.stamp, "counts": self.runs, "open_bugs": bugs,
                 "problems": [r for r in self.simulations() if r["status"] != "pass"]}
 

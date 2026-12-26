@@ -157,7 +157,10 @@ def describe(cfg, kind, item, lines, state, alone):
     changed = ["- It changed since the last decision."] if state == "changed" else []
     if kind == "requirements":
         quote = lines[0].split(": ", 1)[1]
-        t = Ledger(cfg).find("requirements", item).get("latency")
+        req = Ledger(cfg).find("requirements", item)
+        t = req.get("latency")
+        if req.get("scope"):
+            quote = "[%s] %s" % (req["scope"], quote)
         return [item, "- The clause: " + " ".join(quote.split()), "- Argos understands: " + " ".join(lines[1].split(": ", 1)[1].split())] + (
             ["- In time: from %s to %s, %s" % (t.get("from"), t.get("to"), during(t.get("min"), t.get("max")))] if t else []) + changed
     if kind == "impossible":

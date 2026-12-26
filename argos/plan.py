@@ -47,7 +47,9 @@ def tasks(cfg, limit=8, st=None):
         except Stop as x:
             add("stimulus", "The environment cannot be built yet", str(x))
     missing = st.count()["none"] if st else 0
-    if missing:
+    from .spec_audit import audit
+    findings = audit(rq)["findings"]
+    if missing and all(f["resolved"] for f in findings):
         add("script", "Retry %s without a verdict" % nb(missing, "simulation"), "argos retry")
     # ---- the specification
     if not rq.spec.docs:
@@ -57,6 +59,10 @@ def tasks(cfg, limit=8, st=None):
     if changed:
         add("script", "Check the specification sources and import them again: " + ", ".join(changed), "argos spec import")
         return out[:limit]
+    new = [f for f in findings if not f["question"]]
+    if new:
+        add("spec-reviewer", "Check %s against the cited clauses" % nb(len(new), "specification finding"),
+            "argos spec audit", "Compare context, diagrams and tables. Record the findings with argos spec audit --questions.")
     gaps, total, _ = rq.gaps()
     if gaps:
         add("reader", "Read the specification: %d of %d pieces of text are left" % (len(gaps), total),
@@ -69,7 +75,12 @@ def tasks(cfg, limit=8, st=None):
     if quiz:
         add("second-reader", "Answer %s independently from the specification" % nb(len(quiz), "example"),
             "Use another model than the first reader.", "argos req quiz")
-    if not rq.all:
+    for f in findings:
+        if f["fix"]:
+            add("reader", "Apply the decision on %s to the conflicting requirements" % f["question"],
+                "argos spec audit", "Correct the bounds, examples or scope using argos req add with the original IDs.")
+            break
+    if not rq.all or any(not f["resolved"] for f in findings):
         return out[:limit]
     # ---- what a person must accept, and what a person refused
     ap = Approvals(cfg)
@@ -109,6 +120,11 @@ def tasks(cfg, limit=8, st=None):
     if not st.runs:
         add("script", "No result yet on this version", "argos regress")
         return out[:limit]
+    from .monitor import summary
+    profile = summary(cfg, st.runs)
+    if profile and profile["missing"]:
+        add("stimulus", "Exercise missing monitor scenarios: " + ", ".join(profile["missing"]),
+            "Exercise the missing scenarios and rerun the regression.")
     new = [(s, v) for s, v in st.signatures().items() if not v[2]]
     for s, (msg, runs, _) in new[:4]:
         add("hunter", "Explain the failure %s, seen in %s: %s" % (s, nb(len(runs), "run"), (msg or "")[:90]),
