@@ -43,6 +43,29 @@ class ClaudeReview(unittest.TestCase):
         self.assertIn("-first\n+last", prompt)
         self.assertNotIn("generated last", prompt)
 
+    def test_measurements_do_not_hide_source_edits(self):
+        data = self.root / "demo" / "argos_data"
+        data.mkdir(parents=True)
+        (data / "faults.jsonl").write_text("measured fault\n" * 10000)
+        (self.root / "demo" / "prove.py").write_text("proof code\n")
+        head = self.commit("small change")
+        prompt = review.prepare("", head)
+        self.assertIn("demo/argos_data", prompt.split("diff --git", 1)[0])
+        self.assertNotIn("measured fault", prompt)
+        self.assertIn("+proof code", prompt)
+        self.assertIn("+small change", prompt)
+
+    def test_oversize_lists_largest_source_diffs_by_bytes(self):
+        (self.root / "wide text.txt").write_text("é" * 65000)
+        (self.root / "long.txt").write_text("a" * 90000)
+        head = self.commit("small")
+        with self.assertRaises(SystemExit) as error:
+            review.prepare("", head)
+        message = str(error.exception)
+        self.assertLess(message.index("wide text.txt"), message.index("long.txt"))
+        self.assertIn("bytes", message)
+        self.assertNotIn("argos_install.py", message)
+
     def test_refuse_invalid_or_oversized_input(self):
         for base, head in [("--help", ""), ("", "HEAD~1"), (self.head, self.middle), (self.head, self.head)]:
             with self.assertRaises(SystemExit):
@@ -61,6 +84,20 @@ class ClaudeReview(unittest.TestCase):
         with self.assertRaisesRegex(SystemExit, "ANTHROPIC_API_KEY"):
             self.run_step("--send")
         urlopen.assert_not_called()
+
+    @patch("urllib.request.urlopen")
+    def test_long_review_and_output_limit(self, urlopen):
+        complete = {"content": [{"type": "text", "text": "long review\n" * 2000}], "stop_reason": "end_turn"}
+        cut = dict(complete, stop_reason="max_tokens")
+        urlopen.side_effect = [io.BytesIO(json.dumps(r).encode()) for r in (complete, cut)]
+        with patch.dict(os.environ, ANTHROPIC_API_KEY="test-key"):
+            self.assertEqual(self.run_step("--send").count("long review"), 2000)
+            with self.assertRaisesRegex(SystemExit, "output token limit"):
+                self.run_step("--send")
+        self.assertEqual(urlopen.call_count, 2)
+        payload = json.loads(urlopen.call_args[0][0].data)
+        self.assertEqual(payload["model"], "claude-sonnet-5-6")
+        self.assertEqual(payload["max_tokens"], 8192)
 
     @patch("urllib.request.urlopen")
     def test_explicit_send(self, urlopen):

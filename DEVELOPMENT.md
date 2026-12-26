@@ -37,9 +37,9 @@ Open [Actions → Request Claude review](https://github.com/ColdWislon/Argos/act
 
 1. Choose a commit in **Head**. Leave it blank for the current tip. **Base** defaults to its first parent. To review both simulation verdict fixes, use head `bff2bba` and base `58bac84`.
 2. Leave **Send** unchecked for a free preview. Open the run's **Summary** and copy the request into Claude. This mode needs no API key.
-3. For a direct review, add an `ANTHROPIC_API_KEY` [Actions secret](https://github.com/ColdWislon/Argos/settings/secrets/actions) once. Optionally set the Actions variable `CLAUDE_REVIEW_MODEL` (default `claude-sonnet-4-6`). Check **Send** to submit the source diff and context to Anthropic using API credits. Read the review in **Summary**.
+3. For a direct review, add an `ANTHROPIC_API_KEY` [Actions secret](https://github.com/ColdWislon/Argos/settings/secrets/actions) once. Optionally set the Actions variable `CLAUDE_REVIEW_MODEL` (default `claude-sonnet-5-6`). Check **Send** to submit the source diff and context to Anthropic using API credits. Read the review in **Summary**.
 
-Anyone who can see the run can read the summary. Only use this for changes safe to share. The workflow runs manually with read-only repository access. It never executes the reviewed revision, posts a decision or approves a change. Claude sees a text diff with 20 context lines and no generated installer or HTML reports. Choose a smaller range if the request exceeds 120 KB.
+Anyone who can see the run can read the summary. Only use this for changes safe to share. The workflow runs manually with read-only repository access. It never executes the reviewed revision, posts a decision or approves a change. Claude sees a text diff with 20 context lines. The request names the omitted installer, HTML reports and demo measurements in `demo/argos_data/`. Above 120 KB, the error lists the five largest file diffs by byte size. The response budget is 8,192 tokens. If Claude hits that limit, the workflow rejects the partial review without retrying. In either case, choose a smaller range.
 
 To prepare the same request locally or test the integration offline, run
 
