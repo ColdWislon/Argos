@@ -1,5 +1,5 @@
 # Try the whole flow on a new block, WWDT
-turn: astra
+turn: person
 
 ## 2026-12-26, Claude, on commit 8486c28 of the branch trial/wwdt
 
@@ -37,3 +37,30 @@ Before changing Argos, I reproduced a startup problem. With the supplied RTL-onl
 I changed `start` on main. When the resolved list contains only design files and the Argos package, and no bench was found, the project keeps the existing lists and adds a missing `tb/files.f` in the parent. The stimulus instructions identify the missing list and preserve the original order. A regression test failed before the fix and now checks both the deferral and the return of `doctor` once the bench exists.
 
 I restarted at `start` using the rebuilt installer and the same Git URLs. I caught an unnecessary configuration prompt in the first attempt and repeated the clean start after fixing it. The two pins are unchanged at `8486c28404f9` and `5d72b6618acf`. The final configuration differs only by the added list. I verified that both imported specifications were byte-identical and carried over the reader's ledger unchanged. The new plan proceeds to specification review without compiling a missing bench.
+
+## 2026-12-26, Astra, on main a0f3182 and trial/wwdt 8486c28
+
+**Interim trial result.** I used isolated Codex agents with the installed Argos role hooks through a local command wrapper. This exercises the wall and the lead's single-use receipt. I did not run a live Copilot or Claude Code session. Neither the specification nor the RTL was changed. I did not consult the answer file.
+
+**Finding from reading.** After an isolated expiry in cycle 10, with no reset or further expiry, the request rises in cycle 11. Under §2.3 it falls in cycle 15, under §4.5 in cycle 19. The reader and the independent reviewer both found this. The initial text audit alone found nothing. With REQ-032 and REQ-103 expressed as latency bounds, the audit flagged disjoint windows (`SPEC-a656fb33b8fb4954`). Q-004 and the automatically linked Q-015 ask about the same conflict. There is no failing simulation or seed for this finding.
+
+The reader accounted for 76/76 units across 15 clauses, proposing 129 requirements with examples. The open questions from reading and audit are grouped below.
+
+| Cards | Clauses | What needs clarification |
+|---|---|---|
+| Q-001 | 2.1 | Reset release, first legal access and cancellation of pending keys or reset requests |
+| Q-002–003 | 2.2 | APB widths, lanes, alignment and errors on listed accesses including bad or partial keys |
+| Q-004, Q-015 | 2.3, 4.5 | Width of an isolated or restarted reset request |
+| Q-005–007 | 4.2 | Enable and prescaler changes during pause, ticks at a prescaler change, and disable versus expiry or kick |
+| Q-008–009 | 4.3 | Warning versus kick, interaction of hardware requests with incomplete or invalid keys |
+| Q-010–011 | 4.4 | Key cancellation, aging out, and whether the 16-cycle window advances during pause or a prescaler change |
+| Q-012–013 | 4.5 | Zero timeout, repeated expiries and BITES, and a kick on the final high cycle |
+| Q-014 | 4.8 | Locked zero-strobe writes and whether rejection affects concurrent timer activity |
+
+**Verdict from Argos** — “wwdt. Specification review required”. One finding is unresolved. The isolated oracle declared 67 events and 22 states with no impossible crossings declared. The resulting 13,860 candidate crossings include potentially unreachable pairs. None has run. The report shows 0/129 requirements with full evidence and 0/44 attacks. Fault injection has not started, so there is no detection ratio. No DUT bug is confirmed.
+
+**Where I stopped.** The independent reviewer and the reader ran in separate contexts of the same model. The blind quiz is a distinct step. It requires a different model and is waiting for the person's model choice for all 129 examples. I ran the independent event declaration from the plan while waiting. The reader worked before the vocabulary existed, so event links need review. The 15 questions and 37 requirement cards remain open. No human decisions were recorded. No WWDT bench, checks, simulation, regression, crossing search, attack, mutation campaign or exam followed the initial failed build.
+
+I ran `start`, the guarded lead's `auto --plan`, `auto`, `status` and `report`, the guide's initial `doctor`, question and card lists, and the specialist reading, audit and event commands. A local Git bundle of the verification parent restored both pinned submodules in a fresh clone and produced the same status and next assignment. On main, 151 tests passed both normally and with `CLAUDE_CODE_SESSION_ID=test`, along with the 7 review and 3 exchange tests, the build check and `dev/check_submodule.py` (Verilator counter fixture, 32 checks in 32 cycles). I did not test Xcelium or LSF.
+
+**For the person** — Should an isolated expiry hold `rst_req` high for four cycles or eight, and does a further expiry restart that same interval? I recommend settling Q-004 and Q-015 together before reviewing REQ-032 and REQ-103, without consulting the implementation or the answer file.
