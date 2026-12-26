@@ -21,6 +21,8 @@ def upgrade_fault(row):
     if row.get("status") != "detected" or (row.get("msg") or "").startswith("["):
         return
     by = row.get("by") or ""
+    if row.get("proof") in ("UVM_ERROR", "UVM_FATAL") or (by == "HANG" and row.get("proof") == "repeated timeout"):
+        return
     if re.fullmatch(r"HANG|EXIT_-?\d+|Segmentation fault|Killed|Aborted|[EF],\w+|ERROR|UVM_(ERROR|FATAL)", by):
         row.update(status="noresult", why=by)
 

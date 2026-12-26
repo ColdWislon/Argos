@@ -57,6 +57,10 @@ Git and SVN handle authentication. Use credential-free URLs. A local Git path cr
 
 ### Reproduce a DUT revision
 
+When you start from a local Git working copy, Argos reports uncommitted changes and the exact commit it uses. A local submodule URL depends on that path and Git can block file transport even on the same machine. Use the repository's server URL for a shareable project. Argos respects your Git transport policy.
+
+For a dedicated bench directory such as `tb/`, `start` copies the bench into the parent project, adjusts the check paths and writes a parent compile list when it can resolve the upstream list. Review the paths and compile order before simulation. Merge future bench changes separately. If the source tree mixes RTL and tests, copy only the bench and update `[project] files`, `[wall] environment` and `[wall] checks`. Agents cannot edit the Git dependency.
+
 Commit the parent project's `.gitmodules`, the submodule pointer, `argos/`, `argos.cfg`, file lists, `argos_data/` and bench together. The DUT keeps its own history. Keep generated `work/` out of Git.
 
 - Clone with `git clone --recurse-submodules <verification-repository>`. After an ordinary clone, run `python3 -m argos sources init` to restore the commits in the parent index, including nested dependencies.
@@ -65,7 +69,7 @@ Commit the parent project's `.gitmodules`, the submodule pointer, `argos/`, `arg
 
 ### Instantiate the DUT in the bench
 
-Set `[project] top` to the RTL module, for example `uart_top`. Instantiate it in the parent project's SystemVerilog bench. Compile the RTL from `sources/uart/` and the bench from `tb/`. Select the bench as the simulator top with `-top tb_top` or `--top-module tb_top`. For a custom build command, specify `[project] tb_top = tb_top`.
+Set `[project] top` to the RTL module, for example `uart_top`. Instantiate it in the parent project's SystemVerilog bench. Compile the RTL from `sources/uart/` and the bench from `tb/`. Select the bench as the simulator top with `-top tb_top` or `--top-module tb_top`. Argos recognizes qualified names such as `-top worklib.tb_top:sv`. For multiple tops (`-top glbl -top tb_top`) or a custom build command, set `tb_top = tb_top` in `[project]`.
 
 The bound observer reports each elaborated instance, such as `tb_top.dut`. When the bench top is known, a simulation without a DUT below it cannot pass. The HTML report and `dut_instances` in `result.json` show the paths. The original RTL stays unchanged.
 
@@ -93,16 +97,18 @@ Verilator knows no X and no Z: a register without a reset looks right at the sta
 
 Coverage says that a situation happened. It does not say that somebody would have noticed a mistake. An agent that is steered by coverage closes the numbers and leaves the bugs.
 
-Measured on the demo block, with the same 474 faults injected one at a time in the RTL:
+Each demo campaign injected 474 faults into the RTL, one at a time. The two ledgers share 444 fault IDs with matching changes. The last column compares just those faults. The conventional results come from the earlier campaign in `demo/before`.
 
-| Environment | Functional coverage | Faults detected |
-|---|---|---|
-| conventional, `demo/before` | 100 % | 340 of 474 (72 %) |
-| Argos, `demo/tb` | not used | 431 of 474 (91 %) |
+| Environment | Functional coverage | Detected in full sample | Detected in shared sample |
+|---|---|---|---|
+| Conventional, `demo/before` | 100 % | 340 of 474 (72 %) | 312 of 444 (70 %) |
+| Argos, `demo/tb` | not used | 431 of 474 (91 %) | 402 of 444 (91 %) |
 
-Argos also found a bug that nobody had planted in the demo RTL: an interrupt is lost when the threshold is written in the very cycle where the level reaches it. The conventional environment passes with this bug inside.
+The Argos report excludes 40 faults already recorded as equivalent. That leaves **431 of 434 detected (99.3 %)**, including all 29 timing faults. Every measurement has a current design and bench fingerprint. There were no inconclusive measurements or detections without a requirement tag.
 
-Of the 43 faults that Argos missed, 40 cannot be seen from outside: `demo/prove.py` proves it. Two only move `pready` during a reset, which the specification leaves free. The last one is a real hole: a flush in the same cycle as an event no longer restarts the ageing timer. Some regressions notice it, the last one did not, so the tests find it only by luck.
+The two visible misses change `pready` during reset, where the specification leaves its value free. They remain open for review. A third fault removes the timer restart on a flush in the same cycle as an event. The tests exercised it without exposing its effect at the pins.
+
+The 97 regression runs and eight targeted simulations passed with the temporary fix for `BUG-001`. They covered all 1,091 possible event crossings. **The demo remains blocked for signature.** The original RTL still loses an interrupt when the threshold is written in the cycle where the level reaches it. The conventional environment passes with this bug present.
 
 ## What it does differently
 
@@ -226,7 +232,7 @@ Read `verdict` and `ready` in the current build's `result.json`. An open bug or 
 
 An unresolved refusal, an open hunt hypothesis or a crossing observed despite its exclusion keeps the corresponding proof incomplete. The blind exam reports the number of faults detected out of the number measured. Its completion alone cannot establish readiness.
 
-For fault injection, a detection requires a UVM diagnostic tagged with `[REQ-…]`, a recognized assertion failure, or a failed comparison in the evidence file. A timeout, crash or missing pin signature leaves the measurement inconclusive unless a check caught the fault. Use `argos weak noresult` and `argos explain <key>` to investigate. Repeat the measurement with `argos recheck <key>` for a generated fault or `argos sabotage run` for a sealed violation. Run `argos train` again after an incomplete training campaign.
+For each injected fault, Argos compares a test, seed and arguments against a passing reference. A failed comparison, a recognized assertion or a UVM error or fatal diagnostic can detect a fault. A timeout (exit 124) triggers one replay. A second timeout counts as `HANG`. The report counts detections without a requirement tag separately in `faults.unattributed`. These give no requirement credit, even for deliberate violations. Crashes, setup errors, missing pin data, license failures and lost jobs leave measurements inconclusive. Use `argos weak noresult` and `argos explain <key>` to investigate. Repeat the measurement with `argos recheck <key>` for a generated fault or `argos sabotage run` for a sealed violation. Run `argos train` again after an incomplete training campaign.
 
 - `stamp` identifies the simulation inputs, including the specification sources, design, test bench, file list options and run command. `counts` separates `pass`, `fail`, `hang` and `none`.
 - `open_bugs` includes the affected requirement and whether a temporary fix masks the bug. Each open bug also fails a JUnit case.
@@ -337,7 +343,7 @@ The plain audit is read-only. The **Spec quality** tab and the JSON report show 
 
 Use the document name in the requirement's **doc** field and a consistent **scope** string to distinguish modes, targets and clock domains. Reuse an explicit requirement ID when correcting it. The audit uses exact context labels. It cannot establish logical equivalence of free text, recover missing PDF table headers or interpret diagram pixels. Review the original sources.
 
-The automatic plan assigns new findings to **spec-reviewer**. The reviewer can inspect sources and raise questions. Humans decide which rule applies. Running **spec audit --questions** again reuses questions for unchanged findings. Unresolved findings block sign-off, the blind exam and automatic progression to writing checks. Manual simulations remain available for diagnosis. A human answer can clarify prose. Conflicting structured examples and timing windows must also be corrected. **--require-clean** exits with status 1 while findings remain unresolved. It does not assert that every clause was understood or approved.
+The automatic plan assigns new findings to **spec-reviewer**. The reviewer can inspect sources and raise questions. Humans decide which rule applies. Running **spec audit --questions** again reuses questions for unchanged findings. Open reviews and conflicts prevent sign-off and the blind exam. A conflict also suspends work on the requirements it cites. Checks for other approved requirements, simulations and retries can continue. A human answer can clarify prose. Conflicting structured examples and timing windows must also be corrected. **--require-clean** exits with status 1 while findings remain unresolved. It does not assert that every clause was understood or approved.
 
 ## Optional project monitor
 
@@ -387,7 +393,7 @@ The **Tests** tab and **result.json** show the project measurements. Keep requir
 4. The oracle reviews the check of each requirement that changed. Until then it does not count as verified, even if every test passes.
 5. Run the regression. A failure often means that the RTL still follows the old text.
 
-A figure that changes without any change of its caption is not noticed. Look at the figures yourself.
+Figure reviews follow the image bytes and clause text. Changing either reopens the review. Renumbering the clause or editing another clause preserves the answer. Keep linked images available. For PDF input the image is a rendered page, so any visual change to that page can reopen the review.
 
 ## What a person decides
 
@@ -431,7 +437,9 @@ Only in the Git repository, not in the installer:
 
 ## What has been run, and what has not
 
-Run, on Verilator 5.054 and UVM 2020.3: import of the specification, requirements, regression, crossings, injection of faults (measured again on the last version, in thirteen minutes on two cores, half of it to compile), bug claim and temporary fix, report, `doctor`, setup for both tools, 61 tests of the scripts. The approvals were tried on small examples only.
+The current demo measurement used Verilator 5.054 on two cores. The commands were `regress`, `cross go`, `train` and `report`. Training took about 13 minutes with the compiled binaries. The Python suite has 146 tests, including a check that the shipped measurements match the design, bench and demo report.
+
+Earlier runs covered specification import, requirements, bug claims, the temporary fix, `doctor` and setup for both tools. Approval tests use disposable examples. No decisions were recorded for the demo.
 
 Run in the real Copilot CLI 1.0.129, with a script in the place of the model: the wall, also for an agent started by the lead and for a project in a sub-folder; the plugin, installed from a marketplace; a project without Argos, from the plugin to the import of its specification; the verdict and the ticket of a bug; an answer to a question, one and several requirements accepted, a refusal, "later", a decision reopened, a question closed without an answer, and an agent that changes the text or the choices.
 

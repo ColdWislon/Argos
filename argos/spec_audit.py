@@ -1,6 +1,7 @@
 """Conservative consistency checks on cited facts. No RTL, simulator or language model involved."""
 import hashlib
 import json
+import os
 import re
 from collections import defaultdict
 
@@ -30,18 +31,58 @@ def number(s):
         return None
 
 
+def conflicts(findings, requirements):
+    """Index unresolved contradictions by the requirement or text unit they cite."""
+    by_source = defaultdict(dict)
+    for f in findings:
+        if f["kind"] == "conflict" and not f["resolved"]:
+            for ref in f["sources"]:
+                key = ref.get("req") or (ref["doc"], ref["unit"])
+                by_source[key][f["id"]] = f
+    affected = {}
+    for r in requirements:
+        hits = dict(by_source.get(r["id"], {}))
+        for unit in r.get("units", []):
+            hits.update(by_source.get((r["doc"], unit), {}))
+        if hits:
+            affected[r["id"]] = list(hits.values())
+    return affected
+
+
+def figure_key(root, clause, unit):
+    """A heading number and generated extraction filenames are not specification text."""
+    path = os.path.realpath(os.path.join(root, unit.get("file", "")))
+    digest = hashlib.sha256()
+    try:
+        if not os.path.isfile(path) or not re.search(r"\.(?:png|jpe?g|gif|webp|svg|bmp|tiff?|[ew]mf|eps|pdf)$", path, re.I):
+            raise OSError()
+        with open(path, "rb") as f:
+            for chunk in iter(lambda: f.read(65536), b""):
+                digest.update(chunk)
+        image = digest.hexdigest()
+    except OSError:
+        image = "missing:" + os.path.basename(path)
+    body = [clause["title"]]
+    for u in clause["units"]:
+        if u["kind"] == "figure" and not u["text"].startswith("Figure:"):
+            body.append("Figure")
+        else:
+            body.append(u["text"])
+    return [image, body, clause["units"].index(unit)]
+
+
 def audit(rq, questions=False):
     issues, facts, bounds, examples, priority = {}, {}, {}, {}, {}
     registers = defaultdict(dict)
     counts = defaultdict(int)
     decisions = {q["audit_id"]: q for q in rq.led.load("questions") if q.get("audit_id")}
 
-    def flag(code, message, *refs, review=False):
+    def flag(code, message, *refs, review=False, identity=None):
         sources = []
         for ref in refs:
             if ref not in sources:
                 sources.append(ref)
-        key = json.dumps([code, message, sources], sort_keys=True)
+        key = json.dumps([code, message, identity if identity is not None else sources], sort_keys=True)
         ident = "SPEC-" + hashlib.sha256(key.encode()).hexdigest()[:16]
         if ident in issues:
             return
@@ -95,8 +136,9 @@ def audit(rq, questions=False):
         text = u["text"].replace("\x60", "").strip().rstrip(".")
         if u["kind"] == "figure":
             counts["figures"] += 1
-            src["revision"] = rq.spec.docs[doc].get("sha256")
-            flag("figure", "Compare the diagram with the text and timing tables", src, review=True)
+            identity = figure_key(rq.spec.cfg.root, clause, u)
+            src["image"] = identity[0]
+            flag("figure", "Compare the diagram with the text and timing tables", src, review=True, identity=[doc, identity])
         if re.search(r"\b(TBD|TBC|unspecified|undefined|à définir|non spécifié[e]?|indéfini[e]?)\b", text, re.I):
             flag("undefined", "Confirm the intended behavior or document a deliberate exclusion", src, review=True)
         if u.get("columns"):

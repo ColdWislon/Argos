@@ -5,6 +5,7 @@ import re
 import subprocess
 import sys
 from pathlib import Path
+from urllib.parse import unquote, urlsplit
 
 from .cfg import Stop, say
 
@@ -91,6 +92,8 @@ def tool(cmd, cwd=None, show=True):
 def git(root, *args):
     code, out = tool(["git"] + list(args), root, show=False)
     if code:
+        if "transport 'file' not allowed" in out:
+            raise Stop("Git blocked local file transport for a submodule, so use a server URL or explicitly allow file transport only for a trusted checkout.")
         raise Stop("git %s failed in %s:\n%s" % (args[0], root, clean(out)))
     return out
 
@@ -167,6 +170,13 @@ def fetch(s, root):
         raise Stop("%s could not %s %s%s\n  Try the same address in a terminal: %s. If it is a repository of %s, add --%s" % (
             s.kind, VERBS[s.kind], clean(s.url), ":\n  " + "\n  ".join(out.splitlines()[-4:]) if out else "",
             "svn info " + clean(s.url) if s.kind == "svn" else "git ls-remote " + clean(s.url), other.upper() if other == "svn" else "Git", other))
+    if s.kind == "git" and s.url.startswith("file://"):
+        say("WARNING: This local submodule depends on a path on this machine. Use the Git server URL for a portable clone.")
+        local = unquote(urlsplit(s.url).path)
+        if os.path.exists(os.path.join(local, ".git")):
+            dirty = git(local, "status", "--porcelain", "--untracked-files=all")
+            if dirty:
+                say("WARNING: Ignoring uncommitted changes in %s. Using commit %s:" % (local, git(d, "rev-parse", "HEAD")), dirty)
     return d
 
 

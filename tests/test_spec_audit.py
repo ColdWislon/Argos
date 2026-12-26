@@ -26,6 +26,67 @@ class Audit(base.Tmp):
         Spec(self.c).load(str(path), path.stem)
         return Requirements(self.c)
 
+    def test_review_and_conflicts_are_local(self):
+        from unittest.mock import patch
+        from argos.plan import tasks
+        from argos.state import State
+        rq = self.load("CTRL resets to 1.\n\nCTRL resets to 2.\n\nIdle behavior is TBD.\n\n![Timing](a.png)")
+        rows, errors = rq.add([dict(quote=q, clause="1", kind="function", says=q)
+                               for q in ("CTRL resets to 1", "CTRL resets to 2", "Idle behavior is TBD")])
+        self.assertFalse(errors)
+        self.assertEqual(audit(rq, True)["pending"], 3)
+        st = State(self.c)
+        st.runs["t1/1"] = dict(status="none")
+        with patch("argos.approve.Approvals.waiting", return_value=[]):
+            plan = tasks(self.c, 99, st)
+        self.assertTrue(any("argos retry" in t.todo for t in plan))
+        check = next(t for t in plan if t.title.startswith("Write the checks"))
+        self.assertIn(rows[2]["id"], check.title)
+        for row in rows[:2]:
+            self.assertNotIn(row["id"], check.title)
+        result = Result(self.c)
+        self.assertEqual([bool(j["questions"]) for j in result.judged], [True, True, False])
+        self.assertFalse(result.ready)
+        with self.assertRaisesRegex(Stop, "specification findings"):
+            Campaign(self.c, True).exam(1)
+
+    def test_figure_answers_follow_content(self):
+        for name in ("a.png", "b.png"):
+            Path(self.d, "spec", name).write_bytes(name.encode())
+        body = "Other words.\n\n## 2 Timing\n\nOne cycle.\n\n![A](a.png)\n\n![B](b.png)"
+        rq = self.load(body)
+        for f in audit(rq, True)["findings"]:
+            rq.led.update("questions", f["question"], status="answered", answer="Test response")
+        moved = body.replace("Other", "New").replace("## 2", "## 7")
+        rq = self.load(moved)
+        self.assertEqual(audit(rq, True)["pending"], 0)
+        self.assertEqual(len(rq.led.load("questions")), 2)
+        Path(self.d, "spec", "a.png").write_bytes(b"changed")
+        self.assertEqual(audit(rq)["pending"], 1)
+        self.assertEqual(audit(self.load(moved.replace("One", "Two")))["pending"], 2)
+
+    def test_docx_figure_renumbering(self):
+        import zipfile
+        path = str(Path(self.d, "spec", "manual.docx"))
+
+        def finding(number, image):
+            with zipfile.ZipFile(path, "w") as archive:
+                archive.writestr("word/document.xml",
+                                 '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" '
+                                 'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">'
+                                 '<w:body><w:p><w:pPr><w:outlineLvl w:val="0"/></w:pPr><w:r><w:t>%s Timing</w:t></w:r></w:p>'
+                                 '<w:p><w:r><w:drawing r:embed="diagram"/></w:r></w:p></w:body></w:document>' % number)
+                archive.writestr("word/_rels/document.xml.rels", '<rels><rel Id="diagram" Target="media/timing.png"/></rels>')
+                archive.writestr("word/media/timing.png", image)
+            Spec(self.c).load(path)
+            return audit(Requirements(self.c))["findings"][0]
+
+        before = finding(1, b"original")
+        after = finding(7, b"original")
+        self.assertNotEqual(before["sources"][0]["clause"], after["sources"][0]["clause"])
+        self.assertEqual(before["id"], after["id"])
+        self.assertNotEqual(after["id"], finding(7, b"edited")["id"])
+
     def test_map(self):
         rq = self.load("""[FAST] CTRL resets to 0x02.
 [FAST] CTRL width is 16 bits.

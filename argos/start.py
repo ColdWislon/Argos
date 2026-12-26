@@ -8,7 +8,7 @@ import subprocess
 import sys
 
 from . import guess
-from .cfg import Stop, say
+from .cfg import Config, Stop, say
 from .sources import fetch, link, parse, revision
 from .tools import UVM, library, uvm
 
@@ -20,6 +20,81 @@ def argos(root, *args):
     p = subprocess.run([sys.executable, "-m", "argos"] + list(args), cwd=root, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                        stderr=subprocess.STDOUT, universal_newlines=True, env=dict((k, v) for k, v in os.environ.items() if k != "PYTHONPATH"))
     return p.returncode, p.stdout.strip()
+
+
+def copy_bench(root, got, found, text):
+    """Keep the upstream list and checkout intact. Compile the editable copy in the parent."""
+    git = ["sources/" + s.name + "/" for s in got if s.kind == "git"]
+    dirs = [d for d in found["environment"] if any(d.startswith(p) for p in git)]
+    if not dirs:
+        return text
+    notice = "Copy the bench separately to tb/ and adjust [project] files and [wall] before editing checks."
+    # Never copy a mixed source tree, a second checkout or links to design files.
+    moves = {}
+    for d in dirs:
+        _, repo, relative = d.split("/", 2)
+        match = guess.PLACE.search(relative)
+        if not match:
+            say("No dedicated bench directory found in " + d + ". " + notice)
+            return text
+        parent = "sources/%s/%s" % (repo, relative[:match.end(2)])
+        moves[parent] = "tb"
+    if len(moves) > 1:
+        moves = {p: "tb/" + p[len("sources/"):] for p in moves}
+    for p in moves:
+        if any(f.startswith(p + "/") for f in found["rtl"]):
+            say("Mixed bench and RTL in " + p + ". " + notice)
+            return text
+        for path, folders, files in os.walk(os.path.join(root, p)):
+            if (".git" in folders + files or any(x.lower() in ("rtl", "design") for x in folders)
+                    or any(os.path.islink(os.path.join(path, x)) for x in folders + files)):
+                say("Unsafe to copy " + p + ". " + notice)
+                return text
+
+    def moved(path):
+        for old, new in moves.items():
+            if path == old or path.startswith(old + "/"):
+                return new + path[len(old):]
+        return path
+
+    if found["files"]:
+        try:
+            entries = Config(os.path.join(root, "argos.cfg")).file_list(keep_env=True)
+        except Stop as e:
+            say(str(e), notice)
+            return text
+
+        def portable(path):
+            if path.startswith(HERE + "/"):
+                return "$ARGOS_HOME" + path[len(HERE):]
+            if path == root or path.startswith(root + "/"):
+                return "$ARGOS_ROOT/" + moved(os.path.relpath(path, root))
+            return path
+
+        lines = []
+        for kind, value in entries:
+            if kind == "file":
+                value = portable(value)
+            elif value.startswith("+incdir+"):
+                value = "+incdir+" + "+".join(portable(d) for d in value[8:].split("+"))
+            elif " " in value:
+                option, path = value.split(" ", 1)
+                value = option + " " + portable(path)
+            lines.append(value)
+        with open(os.path.join(root, "argos.f"), "w", encoding="utf-8") as f:
+            f.write("// Parent bench and pinned sources, in original compile order.\n" + "\n".join(lines) + "\n")
+        found["files"] = ["argos.f"]
+        text = guess.setting(text, "project", "files", "argos.f", "CHECK compile order and paths")
+    for old, new in moves.items():
+        shutil.copytree(os.path.join(root, old), os.path.join(root, new))
+        say("Copied %s to %s/ for editing. Commit the copy with the parent and review upstream bench changes separately." % (old, new))
+    # Roles denied access to the bench must also stay out of the bundled original.
+    found["environment"] = sorted(set(found["environment"]) - set(dirs) | set(moves.values()))
+    found["checks"] = [moved(x) for x in found["checks"]]
+    text = guess.setting(text, "wall", "environment", " ".join(found["environment"] + sorted(moves)), "CHECK")
+    if found["checks"]:
+        text = guess.setting(text, "wall", "checks", " ".join(found["checks"]), "CHECK")
+    return text
 
 
 def configure(root, got, block, sim=None, farm=None):
@@ -65,6 +140,10 @@ def configure(root, got, block, sim=None, farm=None):
         text = guess.setting(text, "sources", s.name, s.line())
     with open(os.path.join(root, "argos.cfg"), "w", encoding="utf-8") as f:
         f.write(text)
+    updated = copy_bench(root, got, found, text)
+    if updated != text:
+        with open(os.path.join(root, "argos.cfg"), "w", encoding="utf-8") as f:
+            f.write(updated)
     return found
 
 

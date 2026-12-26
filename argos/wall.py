@@ -81,10 +81,12 @@ class Wall(object):
         here = os.path.dirname(os.path.abspath(__file__))
         self.never_write = rtl + [cfg.path, l, here, automatic, os.path.join(w, "coverage.json"), os.path.join(w, "auto-lead.json"),
                                   os.path.join(w, "cards"), HOME] + cfg.spec_files()
+        self.dependencies = []
         # A Git dependency belongs to its own project, including any bench bundled with it.
         if os.path.isfile(os.path.join(cfg.root, ".gitmodules")):
             from argos.sources import listed
-            self.never_write += [s.dir(cfg.root) for s in listed(cfg) if s.kind == "git"]
+            self.dependencies = [s.dir(cfg.root) for s in listed(cfg) if s.kind == "git"]
+            self.never_write += self.dependencies
         if role != "oracle":
             self.never_write += self.checks
         if role in ("reader", "second-reader", "skeptic", "saboteur", "lead", "guide"):
@@ -193,6 +195,9 @@ class Wall(object):
         if what == "write":
             if self.inside(p, [self.cfg.ledger]):
                 return "%s is written by argos only: use its commands, they check what you record" % r
+            if self.inside(p, self.dependencies):
+                return ("%s belongs to a read-only Git submodule. Work on the parent project's tb/ copy. "
+                        "If missing, ask the owner to copy the bench and update files and [wall].") % r
             if self.checks and self.inside(p, self.checks):
                 return "%s holds the checks: only the oracle, who has not seen the RTL, may change them" % r
             return "%s must not be changed by an agent" % r
@@ -289,7 +294,7 @@ def main(argv, stdin):
             if role != "guide":
                 raise
             w = Wall.__new__(Wall)                               # argos.cfg is not finished, and the guide helps to finish it
-            w.cfg, w.role, w.checks, w.never_read = cfg, role, [], []
+            w.cfg, w.role, w.checks, w.never_read, w.dependencies = cfg, role, [], [], []
             w.never_write = [HOME, os.path.dirname(os.path.abspath(__file__))]
         why = w.judge(tool, args or {}, d.get("cwd") or os.getcwd())
         if not why:

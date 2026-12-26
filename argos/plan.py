@@ -2,7 +2,7 @@
 import os
 
 from .approve import GATES, TITLE, Approvals
-from .campaign import ABSORBED, DETECTED, UNEXERCISED, VISIBLE
+from .campaign import ABSORBED, DETECTED, UNEXERCISED, VISIBLE, caught_requirement
 from .cfg import Stop
 from .hunt import Hunt
 from .ledger import Ledger
@@ -47,9 +47,9 @@ def tasks(cfg, limit=8, st=None):
         except Stop as x:
             add("stimulus", "The environment cannot be built yet", str(x))
     missing = st.count()["none"] if st else 0
-    from .spec_audit import audit
+    from .spec_audit import audit, conflicts
     findings = audit(rq)["findings"]
-    if missing and all(f["resolved"] for f in findings):
+    if missing:
         add("script", "Retry %s without a verdict" % nb(missing, "simulation"), "argos retry")
     # ---- the specification
     if not rq.spec.docs:
@@ -80,7 +80,7 @@ def tasks(cfg, limit=8, st=None):
             add("reader", "Apply the decision on %s to the conflicting requirements" % f["question"],
                 "argos spec audit", "Correct the bounds, examples or scope using argos req add with the original IDs.")
             break
-    if not rq.all or any(not f["resolved"] for f in findings):
+    if not rq.all:
         return out[:limit]
     # ---- what a person must accept, and what a person refused
     ap = Approvals(cfg)
@@ -93,11 +93,13 @@ def tasks(cfg, limit=8, st=None):
             add(who, "%s was refused by a person: %s" % (k, why), "Correct it. It then goes back to the person.",
                 "argos req show " + k if g == "requirements" else "argos events list")
     unsure = set(k for k, _, _ in ap.waiting("requirements")) | set(k for k, _ in ap.rejected("requirements"))
+    blocked = conflicts(findings, rq.all)
+    unsure.update(blocked)
     cr = Crossings(cfg)
     if not cr.events:
         add("oracle", "Declare the events and states to cross in time", "argos events help")
     if not bench:
-        if not unsure:                                           # its interfaces follow from the specification that a person accepted
+        if any(r["id"] not in unsure for r in rq.all):
             add("stimulus", "Write the test bench: there is none yet",
                 "Instantiate %s as dut under the simulation top in the verification project. Keep the RTL checkout unchanged." % cfg.top, "Its file list goes in %s, with argos/sv/argos_pkg.sv first." % cfg.get("project", "files"),
                 "An example that compiles: argos/example (demo/tb in the kit). Then: argos doctor")
@@ -143,6 +145,8 @@ def tasks(cfg, limit=8, st=None):
         n, _, u, angle, _ = hunts[0]
         add("hunter", "Attack the RTL: %s never tried, starting with %s from the angle '%s'" % (nb(len(hunts), "attack"), u["id"], angle), "argos hunt next")
     for h, i, y in Hunt(cfg).undecided()[:4]:
+        if y.get("req") in blocked:
+            continue
         add("oracle" if y.get("req") else "hunter", "A suspicion was left open%s: %s" % (
             " on " + y["req"] if y.get("req") else "", y["says"][:110]),
             "Write the check that would decide, from the clause, and run the regression." if y.get("req") else
@@ -179,13 +183,13 @@ def tasks(cfg, limit=8, st=None):
         add("stimulus", "Target %s below the coverage goal" % nb(len(gaps), "measurement"),
             "argos coverage show", "Start with the least covered scopes. Add a directed scenario, then rerun the regression.",
             "Request a fresh coverage export after changing the bench.")
-    broken = set(f.get("req") for f in measured if f["status"] == DETECTED and st.current_fault(f))
-    untested = [r for r in rq.all if r["id"] in code and r["id"] not in broken]
+    broken = set(caught_requirement(f) for f in measured if f["status"] == DETECTED and st.current_fault(f))
+    untested = [r for r in rq.all if r["id"] in code and r["id"] not in broken and r["id"] not in blocked]
     if untested:
         add("saboteur", "Break %s on purpose, nobody has seen a violation yet: %s" % (nb(len(untested), "requirement"), some([r["id"] for r in untested])),
             "argos sabotage list")
     # ---- the exam
-    if not out and not any(ap.open(g) for g in GATES):
+    if not out and all(f["resolved"] for f in findings) and not any(ap.open(g) for g in GATES):
         ex = led.completed_exams()
         if not ex or ex[-1].get("stamp") != st.stamp:
             out.insert(0, Task("script", "Nothing left to close: time for a blind exam", ["argos exam"]))

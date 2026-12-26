@@ -336,6 +336,8 @@ class Result(object):
             out.append("all %s event crossings in time were seen" % n_(x["possible"]))
         if F["counted"]:
             out.append("%s of %s mistakes made on purpose were noticed%s" % (n_(F["detected"]), n_(F["counted"]), "" if c.trained else ", measurements incomplete or out of date"))
+        if F["unattributed"]:
+            out.append("%s without a requirement tag, excluded from requirement evidence" % times(F["unattributed"], "detection"))
         return out
 
     # ---- the same thing, written for different readers
@@ -399,7 +401,7 @@ class Result(object):
                  "masked": bool(b.get("masked")), "replay": replay(b), "report": "index.html#" + b["id"]} for b in self.open]
         return {"name": self.cfg.name, "date": today(), "title": self.title, "why": self.why, "holds": self.holds,
                 "proof": self.proof, "left": self.left, "ready": self.ready, "verdict": self.verdict,
-                "audit": self.audit, "monitor": self.monitor, "coverage": self.coverage, "crossings": self.cross,
+                "faults": self.faults, "audit": self.audit, "monitor": self.monitor, "coverage": self.coverage, "crossings": self.cross,
                 "stamp": self.case.st.stamp, "dut_instances": self.instances, "counts": self.runs, "open_bugs": bugs,
                 "problems": [r for r in self.simulations() if r["status"] != "pass"]}
 

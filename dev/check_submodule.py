@@ -15,8 +15,8 @@ FIXTURE = ROOT / "dev/hdl"
 
 def check(work):
     dut, parent, clone = work / "counter", work / "verify", work / "clone"
-    # Local-only transport for repositories created by this disposable test.
-    env = dict(os.environ, GIT_ALLOW_PROTOCOL="file", PYTHONPATH="", PYTHONDONTWRITEBYTECODE="1")
+    env = dict(os.environ, GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1", PYTHONPATH="", PYTHONDONTWRITEBYTECODE="1")
+    env.pop("GIT_ALLOW_PROTOCOL", None)
     env.pop("ARGOS_CONFIG", None)
 
     def call(folder, *cmd):
@@ -55,7 +55,12 @@ def check(work):
     (dut / "counter.sv").write_text("This later delivery must never be compiled.\n")
     commit(dut)
     call(work, "git", "clone", "-q", str(parent), str(clone))
-    call(clone, sys.executable, "-m", "argos", "sources", "init")
+    command = [sys.executable, "-m", "argos", "sources", "init"]
+    blocked = subprocess.run(command, cwd=str(clone), env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, universal_newlines=True)
+    assert blocked.returncode and "Git blocked local file transport" in blocked.stdout, blocked.stdout
+    # Explicitly opt in only for this known disposable fixture.
+    env["GIT_ALLOW_PROTOCOL"] = "file"
+    call(clone, *command)
     call(clone, sys.executable, "-m", "argos", "run", "smoke")
     call(clone, sys.executable, "-m", "argos", "report")
     report = json.loads((clone / "work/report/result.json").read_text())

@@ -7,7 +7,7 @@ import json
 import os
 import random
 
-from .campaign import SETTLED, VISIBLE, Campaign
+from .campaign import SETTLED, VISIBLE, Campaign, caught_requirement
 from .cfg import Stop, say
 from .ledger import Ledger, today
 
@@ -174,7 +174,7 @@ def explain(cfg, key):
     elif f["status"] == VISIBLE:
         say("  The pins changed in %s seed %s and no check complained: a blind spot.  argos ask %s" % (f["test"], f["seed"], key))
     elif f["status"] == "detected":
-        say("  Caught by %s (%s) in %s seed %s: %s" % (f["by"], f.get("req"), f["test"], f["seed"], f.get("msg", "")))
+        say("  Caught by %s (%s) in %s seed %s: %s" % (f["by"], caught_requirement(f) or "no requirement", f["test"], f["seed"], f.get("msg", "")))
     elif f["status"] == "noresult":
         retry = "argos sabotage run" if f.get("sealed") else "argos recheck " + key
         say("  Incomplete measurement (%s). Check the simulator logs and retry with %s." % (f.get("why", "no verdict"), retry))

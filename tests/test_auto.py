@@ -14,6 +14,9 @@ from argos.plan import Task
 class Auto(base.Tmp):
     def setUp(self):
         super().setUp()
+        session = patch.dict(os.environ, CLAUDE_CODE_SESSION_ID="", COPILOT_SESSION_ID="test")
+        session.start()
+        self.addCleanup(session.stop)
         self.c = self.cfg()
         self.args = ["-q", "-c", self.c.path, "auto"]
 

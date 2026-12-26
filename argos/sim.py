@@ -13,7 +13,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 
 # First match wins. Group 'id' names the checker, 'msg' says what happened.
 FAILURES = [re.compile(p, re.M) for p in (
-    r"^(?P<uvm>UVM_(?:ERROR|FATAL))(?! *:) .*? \[(?P<id>[^\]]+)\] (?P<msg>.*)$",
+    r"^(?P<uvm>UVM_(?:ERROR|FATAL))(?![ \t]*:)[ \t]+(?:(?:.*?[ \t]+)?\[(?P<id>[^\]\n]+)\][ \t]+)?(?P<msg>\S.*)$",
     r"^\S*xmsim: \*E,ASRTST \((?P<where>[^)]*)\): (?:\(time [^)]*\) )?Assertion (?P<id>\S+) (?P<msg>.*)$",
     r"^(?:\[\d+\] )?%Error: (?P<where>\S+): Assertion failed in (?P<id>\S+?):? (?P<msg>.*)$",
     r"^(?:\S*xm\w+): \*(?P<id>[EF],\w+) ?(?P<msg>.*)$",
@@ -22,8 +22,11 @@ FAILURES = [re.compile(p, re.M) for p in (
 )]
 # A run with an injected fault stops at its first error: that error is its result. Read by argos::tick().
 FIRST_ERROR = "+ARGOS_FIRST_ERROR"
-INFRA = re.compile(r"licen[cs]e.*(?:denied|expired|not available|failed|checkout)|\*F,(?:NOLICN|LICERR)|"
-                   r"No space left on device|Stale file handle|Cannot allocate memory", re.I)
+INFRA = re.compile(r"licen[cs]e.*(?:denied|expired|unavailable|not available|failed|checkout)|no (?:valid )?licen[cs]e|\*F,(?:NOLICN|LICERR)|"
+                   r"No space left on device|Stale file handle|Cannot allocate memory|"
+                   r"\*F,INTERR|internal (?:compiler |simulator )?error|segmentation fault|"
+                   r"TERM_(?:MEMLIMIT|RUNLIMIT|OWNER)|job (?:lost|evicted)|host (?:lost|unavailable)", re.I)
+SETUP = re.compile(r"^(?:NOCOMP|CONFIG|SETUP|INVTST|BDTYP|NO_DPI|NOVIF|VIF|UVM/CONFIG_DB)(?:/|$)", re.I)
 
 
 def run_name(test, seed, extra):
@@ -44,6 +47,8 @@ class Run(object):
         self.id = self.msg = self.sig = None
         self.instances = []
         self.check_failed = False
+        self.uvm_failure = None
+        self.timeout = self.repeated_timeout = False
         self.checks, self.pins, self.seen, self.cycles, self.moves = {}, None, [], 0, {}
 
     def short(self):
@@ -54,9 +59,11 @@ class Run(object):
             data["monitor"] = self.monitor
         return data
 
-    def fault_verdict(self):
+    def fault_verdict(self, reference_passed=False):
         """A simulator failure alone cannot establish that the bench caught a fault."""
         if self.status == "fail" and self.check_failed:
+            return "detected"
+        if reference_passed and ((self.status == "fail" and self.uvm_failure) or self.repeated_timeout):
             return "detected"
         if self.status == "pass" and self.pins:
             return "pass"
@@ -159,16 +166,23 @@ def verdict(d, code, need_evidence=True, bench=None):
                 # The assertion patterns capture a source location. Argos UVM
                 # checks prefix their message with the requirement identifier.
                 check = bool(g.get("where") or (g.get("uvm") and re.match(r"\[REQ-[\w.\-/]+\]", msg)))
-                first = (m.start(), g.get("id") or "ERROR", msg, check)
+                first = (m.start(), g.get("id") or g.get("uvm") or "ERROR", msg, check, g.get("uvm"))
             break
-    if INFRA.search(text) and not (first and first[1] not in ("ERROR",) and "UVM" in text):
-        r.why = "tool or farm problem: " + INFRA.search(text).group(0)
+    infra = INFRA.search(text)
+    if infra and not (first and first[1] in ("Segmentation fault", "F,INTERR")):
+        r.why = "tool or farm problem: " + infra.group(0)
+        return r
+    if first and first[4] and code in (137, 139, -9, -11):
+        r.why = "simulator killed or crashed"
         return r
     if first:
         r.status, r.id, r.msg, r.check_failed = "fail", first[1], first[2], first[3]
+        if first[4] and not SETUP.match(r.id) and not r.msg.startswith("[SETUP]"):
+            r.uvm_failure = first[4]
         r.sig = signature(r.id, r.msg)
         return r
     if code in (124, 137):
+        r.timeout = code == 124
         r.status, r.id, r.msg, r.sig = "hang", "HANG", "stopped after the time limit", "HANG"
         return r
     if code != 0:

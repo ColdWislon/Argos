@@ -65,8 +65,10 @@ def commands(tool, top, where=None):
 
 def simulation_top(command):
     """Test bench selected by Xcelium or Verilator, independently of the RTL root."""
-    top = re.search(r"""(?:^|\s)(?:-top|--top(?:-module)?)(?:\s+|=)['"]?([\w$]+)['"]?(?=\s|$)""", command)
-    return top.group(1) if top else ""
+    tops = re.findall(r"""(?:^|\s)(?:-top|--top(?:-module)?)(?:\s+|=)['"]?(?:[\w$]+\.)?([\w$]+)(?::[\w$]+)?['"]?(?=\s|$)""", command)
+    if len(set(tops)) > 1:
+        raise Stop("multiple simulation tops (%s). Set [project] tb_top to the test bench module name in argos.cfg" % ", ".join(tops))
+    return tops[0] if tops else ""
 
 
 def choose(text, what, value, where=None):
@@ -76,7 +78,8 @@ def choose(text, what, value, where=None):
         if value not in ("xcelium", "verilator"):
             raise Stop("argos config sim xcelium   or   argos config sim verilator")
         old = re.search(r"^build[ \t]*=([^\n]*(?:\n[ \t]+[^\n]*)*)", text, re.M)
-        top = simulation_top(old.group(1)) if old else ""
+        explicit = re.search(r"^tb_top[ \t]*=[ \t]*([\w$]+)", text, re.M)
+        top = explicit.group(1) if explicit else simulation_top(old.group(1)) if old else ""
         build, run = commands(value, top or "tb_top", where or uvm())
         sure = "CHECK" if value == "xcelium" else "" if where or uvm() else "CHECK UVM_HOME: git clone " + UVM
         text = setting(text, "sim", "build", build, sure)

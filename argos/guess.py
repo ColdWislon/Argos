@@ -75,10 +75,20 @@ def search(roots, base):
             tests.append(a)
     lists = [f for f in files if f.endswith((".f", ".flist"))]
 
-    def rank(f):
-        t = open(os.path.join(base, f), errors="replace").read()
-        return sum(1 for s in src if os.path.basename(s) in t) + (3 if any(os.path.basename(b) in t for b in bench) else 0)
-    lists.sort(key=lambda f: (-rank(f), f))
+    # Prefer the entry point over a nested bench list that names more source files.
+    scores, nested = {}, {}
+    for path in lists:
+        with open(os.path.join(base, path), errors="replace") as f:
+            text = f.read()
+        scores[path] = sum(os.path.basename(s) in text for s in src) + (3 if any(os.path.basename(b) in text for b in bench) else 0)
+        names = re.findall(r"(?:^|\s)-[fF]\s+(\S+)", text)
+        nested[path] = {os.path.normpath(os.path.join(os.path.dirname(path), name)) for name in names}
+    included = set().union(*nested.values())
+
+    def rank(path):
+        return scores[path] + sum(scores.get(child, 0) for child in nested[path])
+
+    lists.sort(key=lambda f: (f in included, -rank(f), f))
     lists = [f for f in lists if rank(f)] or lists
     where_from = best_base(lists[0], base) if lists else "."
     spec = [f for f in files if f.lower().endswith((".docx", ".pdf", ".md")) and not re.search(r"(^|/)(readme|changelog|license|contributing|agents|claude)", f, re.I) and

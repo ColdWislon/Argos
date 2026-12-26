@@ -468,6 +468,10 @@ class Spec(object):
         with open(path, "rb") as f:
             checksum = hashlib.sha256(f.read()).hexdigest()
         clauses = READ[ext](path, os.path.join(self.dir, "img"))
+        for clause in clauses:
+            for unit in clause["units"]:
+                if unit.get("file"):
+                    unit["file"] = os.path.relpath(unit["file"], self.cfg.root)
         if name not in self.docs and not given:                  # my_ip_v2.docx after my_ip_v1.docx?
             text = set(norm(u["text"]) for c in clauses for u in c["units"])
             for n, d in self.docs.items():

@@ -37,7 +37,8 @@ export UVM_HOME=~/uvm-verilator PYTHONPATH=$PWD
 cp -r demo /tmp/evq && cd /tmp/evq        # a copy: the commands write in argos_data/
 python3 -m argos doctor
 python3 -m argos regress
-python3 -m argos train                    # injected faults: about 13 minutes on two cores
+python3 -m argos cross go
+python3 -m argos train                    # injected faults, about 13 minutes on two cores plus compilation
 python3 -m argos report
 ```
 

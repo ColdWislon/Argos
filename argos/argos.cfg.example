@@ -5,7 +5,7 @@
 [project]
 name   = my_ip
 top    = my_ip_top                      ; the module under test
-# tb_top = tb_top                       ; set for custom builds without -top or --top-module
+# tb_top = tb_top                       ; set for multiple tops or custom builds without -top or --top-module
 clock  = clk                            ; its clock port, used to sample its pins
 # RTL in which faults are injected and bugs are hunted. Leave out memories, pads, analog models and vendor libraries.
 rtl    = ../design/rtl/*.sv

@@ -1,5 +1,5 @@
 """The case: for each requirement, the evidence that exists and the evidence that is missing. Computed, never typed."""
-from .campaign import DETECTED
+from .campaign import DETECTED, caught_requirement
 from .ledger import Ledger
 from .req import Requirements, implemented
 from .state import State
@@ -15,14 +15,9 @@ def times(n, what):
 class Case(object):
     def __init__(self, cfg):
         self.cfg, self.led, self.rq, self.st, self.cr = cfg, Ledger(cfg), Requirements(cfg), State(cfg), Crossings(cfg)
-        from .spec_audit import audit
+        from .spec_audit import audit, conflicts
         self.audit = audit(self.rq)
-        self.findings = {}
-        for f in self.audit["findings"]:
-            if not f["resolved"]:
-                for ref in f["sources"]:
-                    key = ref.get("req") or (ref["doc"], ref["unit"])
-                    self.findings.setdefault(key, {})[f["id"]] = f
+        self.findings = conflicts(self.audit["findings"], self.rq.all)
         self.code = implemented(cfg)
         self.faults = self.led.load("faults")
         self.trained = self.st.trained == "yes" and all(self.st.current_fault(f) for f in self.faults)
@@ -50,14 +45,11 @@ class Case(object):
         cross = count(self.crossings_of(r)) if r.get("events") else None
         own = self.crossings_of(r) if r.get("events") else {}
         near = len([1 for c, k in ev.req_cell.get(i, {}).items() if k and own.get(c, "impossible") != "impossible"])
-        caught = [f for f in self.faults if f["status"] == DETECTED and f.get("req") == i and self.st.current_fault(f)]
+        caught = [f for f in self.faults if f["status"] == DETECTED and caught_requirement(f) == i and self.st.current_fault(f)]
         viol = [f for f in self.faults if f.get("kind") == "violation" and f.get("req") == i and self.st.current_fault(f)]
         bugs = [b for b in self.bugs if b["req"] == i]
-        qs = [q for q in self.questions if q["status"] == "open" and q.get("req") == i]
-        affected = dict(self.findings.get(i, {}))
-        for unit in r.get("units", []):
-            affected.update(self.findings.get((r.get("doc"), unit), {}))
-        for f in affected.values():
+        qs = [q for q in self.questions if q["status"] == "open" and q.get("req") == i and not q.get("audit_id")]
+        for f in self.findings.get(i, []):
             miss.append("specification finding %s needs %s" % (f["id"], "a correction" if f["fix"] else "an answer"))
             if f["question"] and not f["answer"] and not any(q["id"] == f["question"] for q in qs):
                 qs.append({"id": f["question"]})
@@ -91,6 +83,6 @@ class Case(object):
         if qs:
             miss.append("%s waits for an answer" % ", ".join(q["id"] for q in qs))
         return {"id": i, "checks": checks, "n": n, "bad": bad, "configs": len(cfgs), "cross": cross, "near": near,
-                "caught": len(caught), "violations": [len([f for f in viol if f["status"] == DETECTED]), len(viol)],
+                "caught": len(caught), "violations": [len([f for f in viol if f["status"] == DETECTED and caught_requirement(f) == i]), len(viol)],
                 "bugs": [b["id"] for b in bugs], "questions": [q["id"] for q in qs], "missing": miss,
                 "state": "open" if bad or any(b["status"] in OPEN_BUG for b in bugs) else "verified" if not miss else "partial" if n else "none"}

@@ -8,7 +8,7 @@ import os
 import time
 import zlib
 
-from .campaign import DETECTED, Campaign, keep_settlement, record_fault
+from .campaign import DETECTED, Campaign, keep_settlement, mutation_runs, record_fault
 from .cfg import Stop, say
 from .ledger import Ledger, today
 from .req import Requirements
@@ -173,10 +173,7 @@ class Sabotage(object):
                             jobs.append((os.path.join(self.cfg.work, "sealed", "run", r["key"], self.camp.name(p)), p[0], p[1],
                                          ("%s +ARGOS_FAULT=%d %s" % (p[2], 100000 + r["num"], FIRST_ERROR)).strip()))
                             who.append((r["key"], p))
-                got = self.camp.sim.run(name, jobs, "violations", keep=False, typical_s=usual,
-                                        limit=max(30, int(20 * usual))) if jobs else []
-                if len(got) != len(who):
-                    raise Stop("incomplete violation batch: check the simulator logs")
+                got = mutation_runs(self.camp.sim, name, jobs, "violations", usual, max(30, int(20 * usual))) if jobs else []
                 for (k, p), x in zip(who, got):
                     record_fault(result, k, p, x, "caught_req")
                 left = dict((k, v) for k, v in left.items() if v and result.get(k, {}).get("status") != DETECTED)

@@ -13,7 +13,7 @@ class Stop(SystemExit):
         SystemExit.__init__(self, "argos: " + text)
 
 
-def expand(text, root):
+def expand(text, root, keep_env=False):
     """${VAR}, ${VAR:-default}, $VAR and $(VAR). An unknown variable stops everything: better than a wrong path."""
     def one(m):
         name, default = m.group(1) or m.group(3) or m.group(4), m.group(2)
@@ -21,6 +21,8 @@ def expand(text, root):
             return root
         if name == "ARGOS_HOME":
             return os.path.dirname(os.path.abspath(__file__))
+        if keep_env:
+            return m.group(0)  # A list published by start must never contain the calling user's environment values.
         if name in os.environ:
             return os.environ[name]
         if default is not None:
@@ -119,11 +121,11 @@ class Config(object):
         return expand(text, self.root)
 
     # -- file lists
-    def file_list(self):
+    def file_list(self, keep_env=False):
         """Flattens [project] files: a list of ('file', path) and ('opt', text), in compile order."""
         out = []
         for f in self.words("project", "files"):
-            self._read_list(self.dir(f), self.dir(self.get("project", "files_base", ".")), out, 0)
+            self._read_list(self.dir(f), self.dir(self.get("project", "files_base", ".")), out, 0, keep_env)
         if not any(k == "file" for k, _ in out):
             raise Stop("[project] files: no source file found")
         return out
@@ -132,17 +134,19 @@ class Config(object):
         """The same, or nothing while there is no test bench: its file list is not written yet."""
         return self.file_list() if all(os.path.exists(self.dir(f)) for f in self.words("project", "files")) else []
 
-    def _read_list(self, path, base, out, depth):
+    def _read_list(self, path, base, out, depth, keep_env):
         if depth > 20:
             raise Stop("file lists include each other: %s" % path)
         if not os.path.exists(path):
             raise Stop("file list %s not found" % path)
         text = re.sub(r"/\*.*?\*/", " ", open(path).read(), flags=re.S)
         text = re.sub(r"(//|#|(?m:^)\s*--\s).*", " ", text)
-        words = expand(text, self.root).split()
+        words = expand(text, self.root, keep_env).split()
         i = 0
 
         def full(p):
+            if keep_env and p.startswith("$"):
+                return p
             return p if os.path.isabs(p) else os.path.normpath(os.path.join(base, p))
         while i < len(words):
             w = words[i]
@@ -150,8 +154,10 @@ class Config(object):
                 raise Stop("%s: missing path after %s" % (path, w))
             if w in ("-f", "-F"):
                 i += 1
+                if keep_env and "$" in words[i]:
+                    raise Stop("cannot safely copy a nested file list with a variable path")
                 sub = full(words[i])
-                self._read_list(sub, os.path.dirname(sub) if w == "-F" else base, out, depth + 1)
+                self._read_list(sub, os.path.dirname(sub) if w == "-F" else base, out, depth + 1, keep_env)
             elif w.startswith("+incdir+"):
                 out.append(("opt", "+incdir+" + "+".join(full(d) for d in w[8:].split("+") if d)))
             elif w in ("-incdir", "-y", "-v"):
@@ -161,7 +167,7 @@ class Config(object):
                 out.append(("opt", w))
             else:
                 p = full(w)
-                if not os.path.exists(p):
+                if not (keep_env and "$" in p) and not os.path.exists(p):
                     raise Stop("%s: file %s not found" % (os.path.basename(path), p))
                 out.append(("file", p))
             i += 1

@@ -1,0 +1,3 @@
+other_slave>wr_timeout:2
+set_wm=wr_readonly
+wr_ien>set_wm:1

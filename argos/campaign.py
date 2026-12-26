@@ -18,6 +18,34 @@ DETECTED, VISIBLE, ABSORBED, UNEXERCISED = "detected", "visible", "absorbed", "u
 SETTLED = ("equivalent", "tolerated")        # dispositions that need a reason
 
 
+def caught_requirement(row):
+    """For a sealed violation, req names the target, caught_req names the actual check."""
+    return row.get("caught_req") if row.get("sealed") or row.get("kind") == "violation" else row.get("req")
+
+
+def mutation_runs(sim, name, jobs, label, typical, limit):
+    """Replay only timeouts, once with the same build, arguments, seed and deadline."""
+    def run(batch):
+        got = sim.run(name, batch, label, keep=False, typical_s=typical, limit=limit)
+        if len(got) != len(batch):
+            raise Stop("incomplete %s batch: check the simulator logs" % label)
+        return got
+
+    got = run(jobs)
+    retry = [i for i, x in enumerate(got) if x.timeout]
+    if retry:
+        batch = [(jobs[i][0] + ".retry",) + jobs[i][1:] for i in retry]
+        for i, replay in zip(retry, run(batch)):
+            if replay.timeout:
+                replay.repeated_timeout = True
+                replay.msg = "simulation timed out twice at %d s" % limit
+            elif replay.status == "pass":
+                got[i].why = "timeout did not reproduce"
+                continue
+            got[i] = replay
+    return got
+
+
 def record_fault(result, key, reference, run, req_field="req"):
     """Keep the first proven detection. A lost comparison leaves a miss uncertain."""
     previous = result.get(key, {}).get("status")
@@ -25,11 +53,15 @@ def record_fault(result, key, reference, run, req_field="req"):
         return
     test, seed, extra, pins = reference
     row = {"test": test, "seed": seed, "extra": extra}
-    verdict = run.fault_verdict()
+    verdict = run.fault_verdict(reference_passed=bool(pins))
     if verdict == DETECTED:
-        match = re.match(r"\[([\w.\-/]+)\]", run.msg or "")
+        match = re.match(r"\[(REQ-[\w.\-/]+)\]", run.msg or "")
         row.update(status=DETECTED, by=run.id, msg=(run.msg or "")[:160])
         row[req_field] = match.group(1) if match else None
+        if run.repeated_timeout:
+            row["proof"] = "repeated timeout"
+        elif run.uvm_failure and not run.check_failed:
+            row["proof"] = run.uvm_failure
     elif previous == "noresult":
         return
     elif verdict == "noresult":
@@ -213,9 +245,7 @@ class Campaign(object):
                     who.append((n, r))
             if not jobs:
                 continue
-            got = self.sim.run(tag + "live", jobs, "faults", keep=False, typical_s=self.typical, limit=max(15, int(20 * self.typical)))
-            if len(got) != len(who):
-                raise Stop("incomplete fault batch: check the simulator logs")
+            got = mutation_runs(self.sim, tag + "live", jobs, "faults", self.typical, max(15, int(20 * self.typical)))
             for (n, r), x in zip(who, got):
                 if record_fault(result, n, r, x):
                     kills[r[0]] = kills.get(r[0], 0) + 1
@@ -338,4 +368,5 @@ def summary(rows):
     counted = sum(c.get(k, 0) for k in (DETECTED, VISIBLE, ABSORBED, UNEXERCISED))
     t = [r for r in rows if r["kind"] in TEMPORAL and not r.get("settled") and r["status"] != "noresult"]
     return {"counts": c, "counted": counted, "detected": c.get(DETECTED, 0),
+            "unattributed": sum(r["status"] == DETECTED and not r.get("settled") and not caught_requirement(r) for r in rows),
             "temporal": [len([r for r in t if r["status"] == DETECTED]), len(t)]}

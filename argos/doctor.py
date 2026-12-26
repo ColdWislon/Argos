@@ -90,7 +90,7 @@ def doctor(cfg):
         loud, _ = camp.build(loud, "doctor_")
         got = sim.run("doctor_live", [(os.path.join(d, "f%d" % f.num), test, 1, "+ARGOS_FAULT=%d" % f.num) for f in loud], "doctor")
         moved = [g for g in got if g.pins != a.pins or g.status != a.status]
-        caught.extend((f.num, g) for f, g in zip(loud, got) if g.fault_verdict() == "detected")
+        caught.extend((f.num, g) for f, g in zip(loud, got) if g.fault_verdict(reference_passed=bool(a.pins)) == "detected")
         if not moved:
             raise Stop("%d faults were switched on and nothing changed: is the copy with faults really the one simulated?\n"
                        "Look at %s/build/doctor_live/files.f" % (len(got), cfg.work))
@@ -109,7 +109,7 @@ def doctor(cfg):
         if len(full) != len(caught) or len(got) != len(caught):
             raise Stop("incomplete replay of the detected faults")
         for (n, original), x, y in zip(caught, full, got):
-            if any(r.fault_verdict() != "detected" or (r.id, r.msg) != (original.id, original.msg) for r in (x, y)):
+            if any(r.fault_verdict(reference_passed=bool(a.pins)) != "detected" or (r.id, r.msg) != (original.id, original.msg) for r in (x, y)):
                 raise Stop("fault %d: expected %s, got %s to the end and %s when stopped at the first error.\nCompare %s and %s" % (
                     n, original.id, x.id or x.status, y.id or y.status, x.dir, y.dir))
         late = [y for x, y in zip(full, got) if errors(x) > 1 and errors(y) > 1]

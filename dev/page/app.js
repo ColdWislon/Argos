@@ -647,6 +647,7 @@ const title = F.counted ? N(F.detected)+' of '+N(F.counted)+' faults detected' :
   unresolved.length ? 'Fault measurements incomplete' : D.settled.length ? 'All measured faults set aside' : 'No faults injected yet';
 const explanation = [];
 if(F.counted) explanation.push('Each fault was injected into a copy of the design and tested against the regression.');
+if(F.unattributed) explanation.push('Of these, '+N(F.unattributed)+' had no requirement tag and gave no credit to any requirement.');
 if(!D.trained && F.counted) explanation.push('Measurements are incomplete or out of date. Rerun the campaign before quoting this rate.');
 if(D.silent) explanation.push(D.silent.length ?
   'With injection off, the copy differs between clock edges on '+listed(D.silent.map(x=>x[0]))+'.' :

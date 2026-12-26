@@ -86,7 +86,7 @@ def flat(counts, at):
 
 def collect(cfg, case, base):
     """The tables of the page. Everything refers to a test, a pair or a value by its place in the list."""
-    from .campaign import DETECTED
+    from .campaign import DETECTED, caught_requirement
     st, ev, links = case.st, case.st.ev, case.st.links
     tests = sorted(set(st.split(k)[0] for k in st.runs) | set(cfg.tests()))
     pairs, values = {}, set(v for x in ev.req_cfg.values() for g in x for v in g.split(",") if "=" in v)
@@ -127,6 +127,7 @@ def collect(cfg, case, base):
         "req_values": dict((r, flat(x, vat)) for r, x in under.items()),
         "kept": [kept, len([1 for r in st.runs.values() if r["status"] == "pass"])],
         "faults": [[f["key"], f["file"], f["line"], f["kind"], f.get("old", ""), f.get("new", ""),
-                    "noresult" if f["status"] == "noresult" else "harmless" if f.get("settled") else "noticed" if f["status"] == DETECTED else f["status"], f.get("req"),
+                    "noresult" if f["status"] == "noresult" else "harmless" if f.get("settled") else "noticed" if f["status"] == DETECTED else f["status"],
+                    caught_requirement(f) if f["status"] == DETECTED else f.get("req"),
                     f.get("by"), f.get("test"), f.get("seed"), f.get("extra") or "", f.get("msg") or ""]
                    for f in sorted(case.faults, key=lambda f: (f["file"], f["line"], f["key"]))]}

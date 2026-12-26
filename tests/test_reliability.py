@@ -15,6 +15,35 @@ from argos.state import State
 
 
 class Reliability(base.Tmp):
+    def setUp(self):
+        super().setUp()
+        session = patch.dict(os.environ, CLAUDE_CODE_SESSION_ID="", COPILOT_SESSION_ID="test")
+        session.start()
+        self.addCleanup(session.stop)
+
+    def test_demo_measurements_match_the_shipped_design(self):
+        from pathlib import Path
+        from argos.cfg import Config
+        from argos.campaign import summary
+        cfg = Config(os.path.join(base.ROOT, "demo", "argos.cfg"))
+        cfg.work = self.d
+        st = State(cfg)
+        rows = st.led.load("faults")
+        self.assertTrue(rows)
+        self.assertTrue(all(st.current_fault(row) for row in rows))
+        snapshot = [h for h in st.led.load("history") if h["what"] == "snapshot"][-1]
+        self.assertEqual(snapshot["stamp"], st.stamp)
+        self.assertTrue(snapshot["current_faults"])
+        counts = summary(rows)
+        for key in ("counted", "detected"):
+            self.assertEqual(snapshot[key], counts[key])
+        page = Path(base.ROOT, "docs", "demo_report.html")
+        if page.exists():  # The standalone installer ships the ledger only.
+            report = json.JSONDecoder().raw_decode(page.read_text().split("const D=", 1)[1])[0]
+            self.assertTrue(report["trained"])
+            self.assertEqual(report["faults"], counts)
+            self.assertIn(["Design and test bench", st.stamp[:10]], report["versions"])
+
     def test_fault_requires_an_identifiable_detection(self):
         from argos.campaign import record_fault
         ref = ("t1", 1, "", "ab")
@@ -52,6 +81,64 @@ class Reliability(base.Tmp):
         open(log, "w").write(base.Verdicts.GOOD)
         open(evidence, "w").write("C REQ-001|CHK|3|1\nN 5\nEND\n")
         self.assertEqual(sim.verdict(self.d, 0).fault_verdict(), "detected")
+
+    def test_untagged_uvm_requires_passing_reference(self):
+        from argos.campaign import record_fault, summary
+        log = os.path.join(self.d, "run.log")
+        led = Ledger(self.cfg())
+        for severity in ("UVM_ERROR", "UVM_FATAL"):
+            text = severity + " @ 25: env.scoreboard [MISMATCH] [OUT] expected 42\n"
+            open(log, "w").write(text)
+            failure = sim.verdict(self.d, 1)
+            rows = {}
+            for pins, status in [(None, "noresult"), ("aa", "detected")]:
+                record_fault(rows, 1, ("t1", 1, "", pins), failure)
+                self.assertEqual(rows[1]["status"], status)
+            self.assertIsNone(rows[1]["req"])
+            led.save("faults", [dict(rows[1], key="F1", kind="late")])
+            self.assertEqual(summary(led.load("faults"))["unattributed"], 1)
+            open(log, "w").write(severity + " scoreboard mismatch")
+            record_fault(rows, 2, ("t1", 1, "", "aa"), sim.verdict(self.d, 1))
+            led.save("faults", [dict(rows[2], key="F2", kind="late")])
+            self.assertEqual(summary(led.load("faults"))["unattributed"], 1)
+            for outage in ("license checkout failed", "job lost", "internal simulator error"):
+                open(log, "w").write(text + outage)
+                self.assertEqual(sim.verdict(self.d, 124).fault_verdict(True), "noresult")
+
+    def test_doctor_can_replay_an_untagged_scoreboard(self):
+        from contextlib import redirect_stdout
+        from argos.doctor import doctor
+        cfg = self.cfg()
+        cfg.p.set("sim", "run", """case "{args}" in
+*+ARGOS_FAULT=*) echo 'UVM_ERROR @ 9: env.sb [MISMATCH] wrong output'; exit 1 ;;
+esac;
+echo 'ARGOS_PINS a{seed}';
+echo 'UVM_ERROR : 0';
+echo 'UVM_FATAL : 0';
+printf 'C REQ-001|CHK|3|0\\nN 5\\nEND\\n' > evidence.txt""")
+        with patch("argos.doctor.tools.check"), patch("argos.doctor.Farm") as farm, redirect_stdout(io.StringIO()) as out:
+            farm.return_value.run.return_value = [0, 7, 124]
+            self.assertTrue(doctor(cfg), out.getvalue())
+            self.assertIn("MISMATCH", out.getvalue())
+
+    def test_only_repeatable_timeout_counts(self):
+        from unittest.mock import Mock
+        from argos.campaign import mutation_runs, record_fault
+        led = Ledger(self.cfg())
+        jobs = [("d", "t1", 3, "+ARGOS_FAULT=2"), ("e", "t1", 4, "+ARGOS_FAULT=5")]
+        for code, expected in ((124, "detected"), (137, "noresult"), (None, "noresult"), (0, "noresult")):
+            simulator = Mock()
+            simulator.run.side_effect = [[sim.verdict(self.d, 124), sim.verdict(self.d, None)], [sim.verdict(self.d, code)]]
+            runs = mutation_runs(simulator, "live", jobs, "faults", 1, 15)
+            self.assertEqual(simulator.run.call_count, 2)
+            self.assertEqual(simulator.run.call_args[0][1], [("d.retry",) + jobs[0][1:]])
+            rows = {}
+            record_fault(rows, 2, ("t1", 3, "", "ab"), runs[0])
+            led.save("faults", [dict(rows[2], key="F1", kind="late")])
+            row = led.load("faults")[0]
+            self.assertEqual(row["status"], expected)
+            if code == 124:
+                self.assertEqual((row["by"], row["req"]), ("HANG", None))
 
     def test_inconsistent_evidence_cannot_add_coverage(self):
         open(os.path.join(self.d, "run.log"), "w").write(base.Verdicts.GOOD)
@@ -214,7 +301,7 @@ class Reliability(base.Tmp):
         cfg = self.cfg()
         args = ["-c", cfg.path, "guard", "--agent"]
         def hook(role, command):
-            payload = {"tool_name": "run_in_terminal", "tool_input": {"command": command}, "cwd": self.d}
+            payload = {"session_id": "test", "tool_name": "run_in_terminal", "tool_input": {"command": command}, "cwd": self.d}
             with patch.dict(os.environ, ARGOS_CONFIG=cfg.path):
                 self.assertEqual(wall.main(["wall.py", role, "copilot"], io.StringIO(json.dumps(payload))), 0)
         hook("guide", "python3 -m argos guard --agent guide")
@@ -225,6 +312,14 @@ class Reliability(base.Tmp):
         main(args)
         with self.assertRaises(SystemExit):
             main(args)
+
+    def test_claude_guard_rejects_another_session(self):
+        cfg = self.cfg()
+        with patch.dict(os.environ, CLAUDE_CODE_SESSION_ID="active", COPILOT_SESSION_ID="other"):
+            for session in ("other", "active"):
+                wall.guard_receipt(cfg, "lead", "Bash", {"command": "python3 -m argos guard --agent"}, session)
+                self.assertEqual(wall.consume_guard(cfg, "lead"), session == "active")
+                self.assertFalse(wall.consume_guard(cfg, "lead"))
 
     def test_guard_session_and_expiry(self):
         cfg = self.cfg()
@@ -249,7 +344,7 @@ class Reliability(base.Tmp):
         st = State(cfg)
         st.trained = "yes"
         st.save()
-        st.led.add("faults", {"key": "V001", "kind": "violation", "req": "REQ-001", "sealed": True,
+        st.led.add("faults", {"key": "V001", "kind": "violation", "req": "REQ-001", "caught_req": "REQ-001", "sealed": True,
                               "stamp": st.stamp, "status": "detected"})
         requirement = {"id": "REQ-001"}
         self.assertEqual(Case(cfg).judge(requirement)["caught"], 1)
@@ -316,6 +411,9 @@ esac
 case "$*" in
 *challenge*|*+ARGOS_FAULT=*) if test -e "$(dirname "$0")/crash"; then echo 'Segmentation fault'; exit 139; fi ;;
 esac
+case "$*" in
+*+ARGOS_FAULT=*) if test -e "$(dirname "$0")/timeout"; then exit 124; fi ;;
+esac
 echo 'ARGOS_PINS ab'
 echo 'ARGOS_SEEN 1'
 echo 'ARGOS_SEEN 2'
@@ -367,6 +465,15 @@ echo END >> evidence.txt
         self.assertTrue(all(f["status"] == "noresult" for f in led.load("faults")))
         self.assertEqual(led.find("faults", "V001")["why"], "Segmentation fault")
         os.remove(crash)
+        timeout = os.path.join(self.d, "timeout")
+        open(timeout, "w").close()
+        main(args + ["sabotage", "run"])
+        violation = led.find("faults", "V001")
+        self.assertEqual((violation["by"], violation["req"], violation["caught_req"]), ("HANG", "REQ-001", None))
+        result = Result(cfg)
+        self.assertEqual(result.judged[0]["caught"], 0)
+        self.assertEqual(result.as_dict()["faults"]["unattributed"], 1)
+        os.remove(timeout)
         main(args + ["sabotage", "run"])
         self.assertEqual(led.find("faults", "V001")["status"], "detected")
         main(args + ["train", "--sample", "1"])

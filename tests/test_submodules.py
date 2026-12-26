@@ -34,6 +34,65 @@ class Submodule(base.Tmp):
         (self.ip / "ip.sv").write_text(base.RTL)
         self.first = self.commit(self.ip)
 
+    def test_parent_bench_and_oracle(self):
+        from argos.wall import Wall
+        tb = self.ip / "tb"
+        tb.mkdir()
+        (tb / "ip_env.svh").write_text("class ip_env; endclass\n")
+        (tb / "tb.sv").write_text("module tb; m dut(); initial run_test(); endmodule\n")
+        (self.ip / "ip.f").write_text("+define+MODE=$MODE\n+incdir+tb\nip.sv\n-F tb/files.f\n")
+        (tb / "files.f").write_text("tb.sv\n")
+        self.commit(self.ip)
+        root = str(self.env)
+        mode = patch.dict(os.environ, MODE="local_setting")
+        mode.start()
+        self.addCleanup(mode.stop)
+        with contextlib.redirect_stdout(io.StringIO()):
+            start([str(self.ip), "--to", root])
+        cfg = Config(str(self.env / "argos.cfg"))
+        self.assertIn("+define+MODE=$MODE", (self.env / "argos.f").read_text())
+        self.assertIn(("opt", "+define+MODE=local_setting"), cfg.file_list())
+        self.assertCountEqual(cfg.words("wall", "environment"), ["tb", "sources/ip/tb"])
+        for role in ("saboteur", "spec-reviewer", "second-reader"):
+            for path in ("tb/ip_env.svh", "sources/ip/tb/ip_env.svh"):
+                self.assertTrue(Wall(cfg, role).judge("read_file", {"path": path}, root))
+        self.assertEqual(cfg.words("wall", "checks"), ["tb/ip_env.svh"])
+        self.assertIn(("opt", "+incdir+" + root + "/tb"), cfg.file_list())
+        self.assertIn(("file", root + "/tb/tb.sv"), cfg.file_list())
+        self.assertIn(("file", root + "/sources/ip/ip.sv"), cfg.file_list())
+        oracle = Wall(cfg, "oracle")
+        check = {"path": "tb/ip_env.svh"}
+        self.assertIsNone(oracle.judge("edit_file", check, root))
+        self.assertTrue(Wall(cfg, "stimulus").judge("edit_file", check, root))
+        self.assertIn("read-only Git submodule", oracle.judge("edit_file", {"path": "sources/ip/tb/ip_env.svh"}, root))
+        for tool in ("read_file", "edit_file"):
+            self.assertTrue(oracle.judge(tool, {"path": "sources/ip/ip.sv"}, root))
+        (self.env / check["path"]).write_text("// parent only\n")
+        self.assertEqual(self.git(self.env / "sources/ip", "status", "--porcelain"), "")
+
+    def test_warn_about_dirty_source(self):
+        (self.ip / "ip.sv").write_text("// edited\n")
+        (self.ip / "new.sv").write_text("// new\n")
+        self.git(self.ip, "add", "new.sv")
+        (self.ip / "other.svh").touch()
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            start([str(self.ip), "--to", str(self.env)])
+        for marker in ("WARNING: Ignoring uncommitted", "ip.sv", "new.sv", "other.svh", self.first):
+            self.assertIn(marker, out.getvalue())
+        self.assertEqual((self.env / "sources/ip/ip.sv").read_text(), base.RTL)
+
+    def test_default_file_transport(self):
+        with patch.dict(os.environ, GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1"), contextlib.redirect_stdout(io.StringIO()) as out:
+            os.environ.pop("GIT_ALLOW_PROTOCOL", None)
+            start([str(self.ip), "--to", str(self.env)])
+            self.assertIn("Git server URL", out.getvalue())
+            self.commit(self.env)
+            clone = Path(self.d, "clone")
+            self.git(self.d, "clone", "-q", str(self.env), str(clone))
+            with self.assertRaisesRegex(Stop, "Git blocked local file transport"):
+                sources.init(Config(str(clone / "argos.cfg")))
+            self.assertFalse((clone / "sources/ip/.git").exists())
+
     def test_clone_restore_and_update(self):
         # Only the disposable fixtures use local Git transport during recursive checkout.
         with patch.dict(os.environ, GIT_ALLOW_PROTOCOL="file"), contextlib.redirect_stdout(io.StringIO()):
@@ -105,6 +164,17 @@ class Submodule(base.Tmp):
 
 
 class Hierarchy(base.Tmp):
+    def test_qualified_and_multiple_tops(self):
+        cfg = self.cfg()
+        cfg.p.set("sim", "build", "xrun -top worklib.tb_top:sv")
+        self.assertEqual(Sim(cfg).bench_top, "tb_top")
+        cfg.p.set("sim", "build", "xrun -top glbl -top tb_top")
+        with self.assertRaisesRegex(Stop, "multiple simulation tops.*tb_top"):
+            Sim(cfg)
+        cfg.p.set("project", "tb_top", "tb_top")
+        Path(self.d, "run.log").write_text("ARGOS_DUT tb_top.dut.argos_pin_end_i\nUVM_ERROR : 0\nUVM_FATAL : 0\n")
+        self.assertEqual(verdict(self.d, 0, False, Sim(cfg).bench_top).status, "pass")
+
     def test_observed_instance(self):
         log = Path(self.d, "run.log")
         for path, status in [("TOP.tb.dut", "pass"), ("tb.wrapper.u_core", "pass"),
