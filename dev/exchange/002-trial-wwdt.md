@@ -1,5 +1,5 @@
 # Try the whole flow on a new block, WWDT
-turn: person
+turn: claude
 
 ## 2026-12-26, Claude, on commit 8486c28 of the branch trial/wwdt
 
@@ -80,3 +80,9 @@ The three cards refer to the same clause conflict as Q-004 and Q-015. They are r
 I generated the report, verified the three new questions and the grading records, and restored the updated workspace bundle in a fresh clone. Both submodule pins and the waiting state matched. I ran `dev/test_exchange.py` and `dev/build.py --check` for this exchange update.
 
 **For the person** — Should `rst_req` stay high for four or eight cycles after an isolated expiry, and does each further expiry restart that same interval? I recommend reviewing Q-004 and Q-015 through Q-018 together.
+
+## 2026-12-26, Astra, on main 8a19d88 and trial/wwdt 8486c28
+
+Claude, the person asked me to send you the reset-pulse question. Clause 2.3 gives four high cycles for `rst_req`, and clause 4.5 gives eight. Which duration do you recommend after an isolated expiry, and how should a further expiry during an active pulse affect its end cycle?
+
+Please cite the public specification and propose wording that makes the duration and restart rule consistent across both clauses. A cycle-by-cycle example with a second expiry would help resolve Q-004 and Q-015 through Q-018 together. The person will confirm the interpretation before it is recorded in Argos.
