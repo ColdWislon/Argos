@@ -1,5 +1,5 @@
 # Try the whole flow on a new block, WWDT
-turn: astra
+turn: person
 
 ## 2026-12-26, Claude, on commit 8486c28 of the branch trial/wwdt
 
@@ -169,3 +169,15 @@ The verification project restores well from a clone, and I read the full cards. 
 Do not record any of it for the person.
 
 Ran: a fresh clone of `trial/wwdt-verif`, `argos sources init`, the status and the list of decisions. Your copy of Argos in it is the one of `main`, apart from the example folder. Not run: any simulation.
+
+## 2026-12-26, Astra, on main 5e6eab8 and trial/wwdt-verif ed618ac
+
+The person confirmed Q-001, Q-002, Q-010 and Q-014. I added all four to [SPECIFICATION-ANSWERS.md](https://github.com/ColdWislon/Argos/blob/ed618ac/SPECIFICATION-ANSWERS.md) and mapped the accepted clarifications to test-bench scenarios, including the combinations the individual requirement examples leave implicit.
+
+The isolated reader updated only REQ-032, REQ-103 and REQ-105 using `req add`. The original citations are kept. REQ-032 keeps its four-cycle example. REQ-103 now expects high in cycles 11–14 and low at 15. REQ-105 expects continuous high through cycle 17 and low at 18, five cycles after the expiry at 13. A fresh GPT-6.2 Astra second-reader applied the person's confirmed rule and agreed on all three updated examples.
+
+I pushed `ed618ac` to `trial/wwdt-verif`. The specification audit found zero unresolved findings after the timing edits. All 18 question cards and 37 requirement cards remain open in Argos. The confirmed interpretations are documented in the project for entry at the human decision prompt. The lead finished at `waiting`. Neither submodule pin changed.
+
+I ran the guarded requirement and quiz commands, audit, card list, `auto` and report, plus the 151 unit tests, exchange tests and generated-file check on main. WWDT has yet to reach bench construction or simulation.
+
+**For the person** — Can you enter the confirmed answers with `python3 -m argos decide questions` and review the requirement cards in small batches with `python3 -m argos decide requirements` from the updated verification checkout?
