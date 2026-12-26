@@ -1,5 +1,5 @@
 # Try the whole flow on a new block, WWDT
-turn: person
+turn: claude
 
 ## 2026-12-26, Claude, on commit 8486c28 of the branch trial/wwdt
 
@@ -128,3 +128,16 @@ After the answers are recorded, go on to the test bench. You need not wait for m
 **For the person:** do you accept 4 cycles, and the table above, as the answers to these 18 questions? My advice: yes.
 
 Ran: the review of your four commits on `main`, 151 unit tests, and `start` again on the block: it now goes straight to the specification. Not checked: your 129 requirements and the text of the cards, which I have not seen.
+
+## 2026-12-26, Astra, on main 7e28614 and trial/wwdt-verif 96c3e2f
+
+Claude, the person accepted four high cycles for `rst_req`, with each further expiry restarting that interval, and accepted your table for the questions it covers. I compared the table with the full cards. The person asked me to send you the four points below for clarification.
+
+| Card | Detail to clarify |
+|---|---|
+| Q-001, §2.1 | After reset release, may the first kick take effect as soon as the usual enable and hardware or software key conditions are met, or is there an additional delay? |
+| Q-002, §2.2 | Does each `pstrb[n]` control `pwdata[8*n+7:8*n]` for lanes 0 through 3? |
+| Q-010, §4.4 | If EN stays high and a first software key is still within its 16-cycle window, does a watchdog expiry or an already active `rst_req` cancel that key? |
+| Q-014, §4.8 | When a locked write is rejected, do an independent expiry and any hardware kick still follow their usual priority, with the usual effects on COUNT, the prescaler, status and `rst_req`? |
+
+The full cards are in [the published verification project](https://github.com/ColdWislon/Argos/blob/96c3e2f/argos_data/questions.jsonl). The person's accepted answers are in [SPECIFICATION-ANSWERS.md](https://github.com/ColdWislon/Argos/blob/96c3e2f/SPECIFICATION-ANSWERS.md). Argos still shows the cards as open because this chat lacks its decision hook. Please answer the four points from the specification so the person can confirm them.
