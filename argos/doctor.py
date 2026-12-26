@@ -71,6 +71,8 @@ def doctor(cfg):
     line(a.status != "none", "%s seed 1 gives a verdict: %s" % (test, a.status), a.why or a.msg or "")
     if a.status == "none":
         return False
+    if sim.bench_top:
+        line(bool(a.instances), "DUT instantiated under " + sim.bench_top, ", ".join(a.instances))
     line(a.pins is not None, "the pins of %s are observed" % cfg.top,
          "" if a.pins else "no ARGOS_PINS line in the log: was argos_pins.sv compiled?")
     line(a.pins == b.pins and a.checks == b.checks, "the same seed gives the same simulation",

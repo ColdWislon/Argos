@@ -18,6 +18,12 @@ user-invocable: false
 
 Declare the file of the checks in `[wall] checks` of `argos.cfg`, so that only the oracle can change it.
 
+## Hierarchy
+
+Keep new verification code under `tb/` in the parent repository. Use the RTL from the pinned source checkout. If a dependency provides a bench, wrap or adapt it in the parent project. Leave the dependency untouched.
+
+Set `[project] top` to the DUT module type. Elaborate the bench module with `-top` or `--top-module`. For custom commands, declare `[project] tb_top`. Instantiate the DUT inside the bench, for example `my_ip dut (.clk(clk), .rst_n(rst_n), ...);`. Preserve the instance names of existing benches. Check the actual paths in the run's `dut_instances` field and run `argos doctor`.
+
 ## Rules
 
 - Agents can be passive: the driver and the sequencer exist only if active, the monitor always.

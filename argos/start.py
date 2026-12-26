@@ -9,7 +9,7 @@ import sys
 
 from . import guess
 from .cfg import Stop, say
-from .sources import fetch, parse, revision
+from .sources import fetch, link, parse, revision
 from .tools import UVM, library, uvm
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -105,7 +105,7 @@ def start(argv):
     root = os.path.abspath(a.to or name + "-argos")
     if os.path.exists(os.path.join(root, "argos.cfg")):
         raise Stop("%s is already there. Go in it: 'python3 -m argos' says where it stands, 'python3 -m argos sources update' fetches what is new" % root)
-    if os.path.isdir(root) and os.listdir(root):
+    if os.path.isdir(root) and set(os.listdir(root)) - {".git"}:
         raise Stop("%s is not empty. Choose another folder with --to" % root)
     fresh = not os.path.isdir(root)
     for s in got:
@@ -119,6 +119,12 @@ def start(argv):
         if there:
             say("", "Argos is already in this repository. Open this folder and go on from there:", "  " + there, "", "Then: python3 -m argos")
             return
+        link(root, got)
+        if any(s.kind == "git" for s in got):
+            with open(os.path.join(root, ".gitignore"), "a") as ignore:
+                for s in got:
+                    if s.kind == "svn":
+                        ignore.write("/sources/" + s.name + "/\n")
         shutil.copytree(HERE, os.path.join(root, "argos"), ignore=shutil.ignore_patterns("__pycache__"))
         example = os.path.join(HERE, os.pardir, "demo", "tb")
         if os.path.isdir(example) and not os.path.isdir(os.path.join(root, "argos", "example")):

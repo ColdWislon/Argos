@@ -100,7 +100,8 @@ def collect(cfg):
     return {
         "name": cfg.name, "date": time.strftime("%d %B %Y, %H:%M").lstrip("0"), "top": cfg.top,
         "versions": [["Specification", "%s, %s" % (d["source"], d["revision"])] for d in c.rq.spec.docs.values()] +
-                    [["Design and test bench", st.stamp[:10]]] + [[x.name, sources.revision(x, cfg.root)] for x in sources.listed(cfg)],
+                    [["Design and test bench", st.stamp[:10]]] + [[x.name, sources.revision(x, cfg.root)] for x in sources.listed(cfg)] +
+                    [["DUT instance", path] for path in s.instances],
         "title": s.title, "why": s.why, "holds": s.holds, "proof": s.proof, "left": s.left, "groups": result.GROUPS, "summary": s.markdown(),
         "tone": {"ready": "good", "blocked": "bad", "incomplete": "warn"}[s.verdict],
         "stepnames": result.STEPS, "spec": text_of_the_spec(c.rq), "reqs": reqs,

@@ -133,6 +133,7 @@ class Result(object):
         from . import monitor
         self.audit = c.audit
         self.monitor = monitor.summary(cfg, c.st.runs)
+        self.instances = sorted({path for r in c.st.runs.values() for path in r.get("dut_instances", [])})
         self.proof = self._proof()
         self.tasks = tasks(cfg, 99, c.st)
         self.left = self._left()
@@ -399,7 +400,7 @@ class Result(object):
         return {"name": self.cfg.name, "date": today(), "title": self.title, "why": self.why, "holds": self.holds,
                 "proof": self.proof, "left": self.left, "ready": self.ready, "verdict": self.verdict,
                 "audit": self.audit, "monitor": self.monitor, "coverage": self.coverage, "crossings": self.cross,
-                "stamp": self.case.st.stamp, "counts": self.runs, "open_bugs": bugs,
+                "stamp": self.case.st.stamp, "dut_instances": self.instances, "counts": self.runs, "open_bugs": bugs,
                 "problems": [r for r in self.simulations() if r["status"] != "pass"]}
 
     def junit(self):

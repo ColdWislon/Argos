@@ -4,7 +4,7 @@
     python3 argos_install.py start <address of the Git or SVN repository>      a project ready to open, in one step
     python3 argos_install.py [directory]        only writes the kit there (default: argos-kit), then read README.md
 
-Everything is in this file, in plain text: each of the 122 files starts at a line "#=== path", and its lines follow after "#|".
+Everything is in this file, in plain text: each of the 123 files starts at a line "#=== path", and its lines follow after "#|".
 Nothing is downloaded but the repository that you name, and nothing is written outside the new folder."""
 import os
 import shutil
@@ -80,7 +80,7 @@ if __name__ == "__main__":
 #|python3 argos_install.py start svn://server/ip/uart/trunk
 #|```
 #|
-#|It makes the folder `uart-argos`, fetches the repository in `uart-argos/sources/`, and finds the design, the top, the clock, the file list, the specification and the tests. Nothing is ever committed or pushed. If your repository holds a test bench, the agents add their checks there, in the working copy, and you decide what to commit.
+#|With a Git DUT, Argos creates a verification repository in `uart-argos/`. It registers the design as a Git submodule under `sources/uart/` and stages `.gitmodules` and the exact DUT commit. Argos never commits or pushes the project. It discovers the RTL, clock, file list, specification and existing tests. Keep your own bench, interfaces and checkers in the parent project under `tb/`.
 #|
 #|**2. Open `uart-argos` in VS Code** and trust it. In the Copilot chat you see two agents. `guide` talks to you. `lead` does the work, with the others.
 #|
@@ -112,13 +112,27 @@ if __name__ == "__main__":
 #|| One branch, tag or revision | `#v1.2` or `#1234` after the address |
 #|| Several blocks in the repository | `--block ip/uart` |
 #|| Design, specification and test bench live apart | give several addresses, Git and SVN together if you like |
-#|| You already have a working copy | give its folder. It is used where it is |
+#|| You already have a working copy | Give its folder. Git repository roots use committed files in a separate submodule. Other folders stay in place. |
 #|| Claude Code instead of Copilot | `--for claude`, then `claude --agent guide` or `claude --agent lead` |
 #|| No test bench | nothing: the agents write one |
 #|| No Xcelium, or no LSF | nothing: it takes Verilator if `xrun` is not there, and this machine if `bsub` is not there. See below |
 #|| The designer delivers a new version | `python3 -m argos sources update`. It says what changed, and what must be done again |
 #|
-#|Git and SVN ask for your password themselves. Argos never sees it and writes none in its files. Put `argos.cfg`, `argos_data/` and your test bench under version control: `sources/` and `work/` can be fetched or made again.
+#|Git and SVN handle authentication. Use credential-free URLs. A local Git path creates a file URL that other machines may not be able to access. Use a shared remote URL for team projects. SVN sources remain separate checkouts.
+#|
+#|### Reproduce a DUT revision
+#|
+#|Commit the parent project's `.gitmodules`, the submodule pointer, `argos/`, `argos.cfg`, file lists, `argos_data/` and bench together. The DUT keeps its own history. Keep generated `work/` out of Git.
+#|
+#|- Clone with `git clone --recurse-submodules <verification-repository>`. After an ordinary clone, run `python3 -m argos sources init` to restore the commits in the parent index, including nested dependencies.
+#|- For an existing Argos project with standalone Git checkouts listed in `[sources]`, run `python3 -m argos sources link` from the verification root. It registers clean checkouts and leaves existing submodule pointers alone.
+#|- Use `python3 -m argos sources update` to try the latest delivery on a branch. Explicit tags or commits remain fixed. Check `python3 -m argos sources` and `git diff --submodule`, then run the regression. Stage the new pointer with `git add -- sources/uart` only when you want to adopt it.
+#|
+#|### Instantiate the DUT in the bench
+#|
+#|Set `[project] top` to the RTL module, for example `uart_top`. Instantiate it in the parent project's SystemVerilog bench. Compile the RTL from `sources/uart/` and the bench from `tb/`. Select the bench as the simulator top with `-top tb_top` or `--top-module tb_top`. For a custom build command, specify `[project] tb_top = tb_top`.
+#|
+#|The bound observer reports each elaborated instance, such as `tb_top.dut`. When the bench top is known, a simulation without a DUT below it cannot pass. The HTML report and `dut_instances` in `result.json` show the paths. The original RTL stays unchanged.
 #|
 #|## Verilator, and Linux without LSF
 #|
@@ -716,6 +730,8 @@ if __name__ == "__main__":
 #|---
 #|You make things happen to the design. You do not write checks: the files that hold them are closed to you, and nobody can bend a check to get a test through.
 #|
+#|Keep the test bench and its file list in the verification project. Instantiate the configured DUT module under the simulation top. Treat Git submodules as dependencies and leave their files and revisions untouched.
+#|
 #|Load the skill `provoking-events`, and `uvm-environment` if there is no environment yet. Your tasks, as `python3 -m argos next` gives them:
 #|
 #|- **Faults never exercised.** `argos weak unexercised`, then `argos explain <F>`. Say in one sentence which state, which events and which distance in cycles would make a difference. Then add an operation or a starting state that produces it.
@@ -899,6 +915,7 @@ if __name__ == "__main__":
 #|[project]
 #|name   = my_ip
 #|top    = my_ip_top                      ; the module under test
+#|# tb_top = tb_top                       ; set for custom builds without -top or --top-module
 #|clock  = clk                            ; its clock port, used to sample its pins
 #|# RTL in which faults are injected and bugs are hunted. Leave out memories, pads, analog models and vendor libraries.
 #|rtl    = ../design/rtl/*.sv
@@ -915,7 +932,7 @@ if __name__ == "__main__":
 #|ledger = argos_data
 #|
 #|[sources]
-#|# The repositories, fetched in sources/. 'python3 -m argos sources update' brings what is new. No password here.
+#|# Git checkouts are pinned in sources/. Use 'argos sources init' after cloning and 'argos sources update' for new deliveries.
 #|# ip   = git https://server/ip/uart.git main
 #|# spec = svn svn://server/docs/uart/trunk 1234
 #|[valid]
@@ -2576,7 +2593,7 @@ if __name__ == "__main__":
 #|  (nothing)                  where the project stands, and the one thing to do now
 #|  start <address> [..]       a new project from a repository, Git or SVN. [--block <folder>] [--to <folder>] [--for claude]
 #|                             [--sim xcelium|verilator] [--farm lsf|local]: otherwise what this machine has
-#|  sources [update]           the repositories of this project, or fetch what is new and say what it changes
+#|  sources [link|init|update] list repositories, register Git checkouts, restore pins or fetch new revisions
 #|  setup --for claude|copilot [--guide]           installs the agents and the skills here
 #|  plugin [<directory>]       writes the Copilot plugin: help, and your decisions in the chat
 #|  config [<section>.<key> "<value>"]     what is left to check in argos.cfg, or change one line
@@ -3384,9 +3401,11 @@ if __name__ == "__main__":
 #|
 #|def c_sources(cfg, a):
 #|    from . import sources
-#|    if a.what not in (None, "update"):
-#|        raise Stop("argos sources   or   argos sources update")
-#|    (sources.update if a.what else sources.show)(cfg)
+#|    if a.what == "link":
+#|        return sources.link(cfg.root, sources.listed(cfg))
+#|    if a.what not in (None, "init", "update"):
+#|        raise Stop("argos sources [link|init|update]")
+#|    {None: sources.show, "init": sources.init, "update": sources.update}[a.what](cfg)
 #|
 #|
 #|def c_doctor(cfg, a):
@@ -3743,6 +3762,8 @@ if __name__ == "__main__":
 #|    line(a.status != "none", "%s seed 1 gives a verdict: %s" % (test, a.status), a.why or a.msg or "")
 #|    if a.status == "none":
 #|        return False
+#|    if sim.bench_top:
+#|        line(bool(a.instances), "DUT instantiated under " + sim.bench_top, ", ".join(a.instances))
 #|    line(a.pins is not None, "the pins of %s are observed" % cfg.top,
 #|         "" if a.pins else "no ARGOS_PINS line in the log: was argos_pins.sv compiled?")
 #|    line(a.pins == b.pins and a.checks == b.checks, "the same seed gives the same simulation",
@@ -4860,7 +4881,7 @@ if __name__ == "__main__":
 #|    env = sorted(set(os.path.dirname(f) or "." for f in bench))
 #|    env = [d for d in env if not any(d != e and d.startswith(e + "/") for e in env)]
 #|    checks = sorted(f for f in bench if re.search(r"scoreboard|_sb\b|predict|ref_?model|check|_env\b|assert|_sva", os.path.basename(f), re.I))
-#|    tops = [m for m, f in where.items() if f in bench and re.search(r"\brun_test\b", src[f]) and not any(m in uses[x] for x in where)]
+#|    tops = [m for m, f in where.items() if f in bench and re.search(r"\brun_test\b|\$finish\b", src[f]) and not any(m in uses[x] for x in where)]
 #|    return {"name": re.sub(r"_top$", "", top) if top else os.path.basename(os.path.abspath(roots[0])), "top": top, "clock": clock,
 #|            "rtl": ["%s/*%s" % (d, e) if d != "." else "*" + e for d, e in dirs], "count": len(rtl), "files": lists[:1], "lists": lists, "spec": named or spec,
 #|            "tests": sorted(set(tests)), "environment": env, "checks": checks, "tb_top": (sorted(tops) or [None])[0],
@@ -5082,7 +5103,8 @@ if __name__ == "__main__":
 #|  one address or several     design, specification and test bench may live apart
 #|  #<branch, tag, revision>   after an address, for one version
 #|  --block <folder>           when the repository holds several blocks
-#|  a folder on the disk       is used where it is, nothing is copied
+#|  a Git working copy         its committed version becomes a submodule of the new project
+#|  another local folder       is used where it is
 #|
 #|It makes the folder uart-argos, finds what it can, and says what to do next.
 #|All the commands: python3 -m argos help"""
@@ -5099,7 +5121,10 @@ if __name__ == "__main__":
 #|    from .sources import listed, revision
 #|    out = []
 #|    got = listed(cfg)
-#|    out.append(("Bring the project", True, ", ".join("%s %s" % (s.name, revision(s, cfg.root)) for s in got) or "it is in this folder", []))
+#|    versions = [(s.name, revision(s, cfg.root)) for s in got]
+#|    missing = any(v.startswith("not initialized") for _, v in versions)
+#|    out.append(("Bring the project", not missing, ", ".join("%s %s" % row for row in versions) or "it is in this folder",
+#|                ["python3 -m argos sources init"] if missing else []))
 #|
 #|    left = [l for l in open(cfg.path, encoding="utf-8") if "CHECK" in l and not l.lstrip().startswith("#")]
 #|    tried = os.path.exists(os.path.join(cfg.work, "doctor.ok"))
@@ -5881,7 +5906,8 @@ if __name__ == "__main__":
 #|        add("oracle", "Declare the events and states to cross in time", "argos events help")
 #|    if not bench:
 #|        if not unsure:                                           # its interfaces follow from the specification that a person accepted
-#|            add("stimulus", "Write the test bench: there is none yet", "Its file list goes in %s, with argos/sv/argos_pkg.sv first." % cfg.get("project", "files"),
+#|            add("stimulus", "Write the test bench: there is none yet",
+#|                "Instantiate %s as dut under the simulation top in the verification project. Keep the RTL checkout unchanged." % cfg.top, "Its file list goes in %s, with argos/sv/argos_pkg.sv first." % cfg.get("project", "files"),
 #|                "An example that compiles: argos/example (demo/tb in the kit). Then: argos doctor")
 #|        return out[:limit]                                       # checks need a bench to live in
 #|    code = implemented(cfg)
@@ -7197,7 +7223,8 @@ if __name__ == "__main__":
 #|    return {
 #|        "name": cfg.name, "date": time.strftime("%d %B %Y, %H:%M").lstrip("0"), "top": cfg.top,
 #|        "versions": [["Specification", "%s, %s" % (d["source"], d["revision"])] for d in c.rq.spec.docs.values()] +
-#|                    [["Design and test bench", st.stamp[:10]]] + [[x.name, sources.revision(x, cfg.root)] for x in sources.listed(cfg)],
+#|                    [["Design and test bench", st.stamp[:10]]] + [[x.name, sources.revision(x, cfg.root)] for x in sources.listed(cfg)] +
+#|                    [["DUT instance", path] for path in s.instances],
 #|        "title": s.title, "why": s.why, "holds": s.holds, "proof": s.proof, "left": s.left, "groups": result.GROUPS, "summary": s.markdown(),
 #|        "tone": {"ready": "good", "blocked": "bad", "incomplete": "warn"}[s.verdict],
 #|        "stepnames": result.STEPS, "spec": text_of_the_spec(c.rq), "reqs": reqs,
@@ -7692,6 +7719,7 @@ if __name__ == "__main__":
 #|        from . import monitor
 #|        self.audit = c.audit
 #|        self.monitor = monitor.summary(cfg, c.st.runs)
+#|        self.instances = sorted({path for r in c.st.runs.values() for path in r.get("dut_instances", [])})
 #|        self.proof = self._proof()
 #|        self.tasks = tasks(cfg, 99, c.st)
 #|        self.left = self._left()
@@ -7958,7 +7986,7 @@ if __name__ == "__main__":
 #|        return {"name": self.cfg.name, "date": today(), "title": self.title, "why": self.why, "holds": self.holds,
 #|                "proof": self.proof, "left": self.left, "ready": self.ready, "verdict": self.verdict,
 #|                "audit": self.audit, "monitor": self.monitor, "coverage": self.coverage, "crossings": self.cross,
-#|                "stamp": self.case.st.stamp, "counts": self.runs, "open_bugs": bugs,
+#|                "stamp": self.case.st.stamp, "dut_instances": self.instances, "counts": self.runs, "open_bugs": bugs,
 #|                "problems": [r for r in self.simulations() if r["status"] != "pass"]}
 #|
 #|    def junit(self):
@@ -8550,11 +8578,14 @@ if __name__ == "__main__":
 #|    def __init__(self, d):
 #|        self.dir, self.status, self.why = d, "none", ""
 #|        self.id = self.msg = self.sig = None
+#|        self.instances = []
 #|        self.check_failed = False
 #|        self.checks, self.pins, self.seen, self.cycles, self.moves = {}, None, [], 0, {}
 #|
 #|    def short(self):
 #|        data = {"status": self.status, "id": self.id, "sig": self.sig, "msg": (self.msg or "")[:300], "why": self.why}
+#|        if self.instances:
+#|            data["dut_instances"] = self.instances
 #|        if hasattr(self, "monitor"):
 #|            data["monitor"] = self.monitor
 #|        return data
@@ -8629,7 +8660,7 @@ if __name__ == "__main__":
 #|    return None
 #|
 #|
-#|def verdict(d, code, need_evidence=True):
+#|def verdict(d, code, need_evidence=True, bench=None):
 #|    r = Run(d)
 #|    log = os.path.join(d, "run.log")
 #|    if not os.path.exists(log):
@@ -8647,6 +8678,7 @@ if __name__ == "__main__":
 #|    r.seen = [int(x) for x in re.findall(r"^ARGOS_SEEN (\d+)", text, re.M)]
 #|    r.moves = dict((int(i), int(n)) for i, n in re.findall(r"^ARGOS_MOVES (\d+) (\d+)", text, re.M))
 #|    r.pins = pin_signature(text)
+#|    r.instances = sorted(set(re.findall(r"^ARGOS_DUT[ \t]+(\S+)\.argos_pin_end_i\s*$", text, re.M)))
 #|    ev = read_evidence(os.path.join(d, "evidence.txt"))
 #|    if ev:
 #|        r.cycles = ev["N"]
@@ -8701,6 +8733,9 @@ if __name__ == "__main__":
 #|    if need_evidence and not sum(a for a, _ in r.checks.values()):
 #|        r.why = "the test ended without a single check"
 #|        return r
+#|    if bench and not any(p.startswith((bench + ".", "TOP." + bench + ".")) for p in r.instances):
+#|        r.why = "no DUT instance observed under test bench %s. Check the module instantiation and bind file" % bench
+#|        return r
 #|    r.status = "pass"
 #|    return r
 #|
@@ -8725,6 +8760,8 @@ if __name__ == "__main__":
 #|        self.cfg, self.farm = cfg, Farm(cfg, quiet)
 #|        from .monitor import settings
 #|        self.monitor = settings(cfg)
+#|        from .tools import simulation_top
+#|        self.bench_top = cfg.get("project", "tb_top", "") or simulation_top(cfg.get("sim", "build", ""))
 #|        self.need_evidence = cfg.flag("sim", "evidence", True)
 #|        self.limit = cfg.num("sim", "timeout_s", 1800)
 #|        self._list = None
@@ -8840,6 +8877,8 @@ if __name__ == "__main__":
 #|
 #|    def build(self, wanted, quiet=False):
 #|        """wanted: list of (name, replace). Returns {name: None or error text}. Unchanged builds are reused."""
+#|        if self.bench_top == self.cfg.top:
+#|            raise Stop("the simulator top must be a test bench instantiating the DUT %s" % self.cfg.top)
 #|        jobs, names, out, stamps = [], [], {}, {}
 #|        for name, replace in wanted:
 #|            d, stamp = self.prepare(name, replace)
@@ -8906,7 +8945,7 @@ if __name__ == "__main__":
 #|        if len(codes) != len(jobs):
 #|            raise Stop("incomplete %s batch: expected %d return codes, received %d" % (label, len(jobs), len(codes)))
 #|        for pos, (d, _), code in zip(positions, jobs, codes):
-#|            out[pos] = verdict(d, code, self.need_evidence)
+#|            out[pos] = verdict(d, code, self.need_evidence, self.bench_top)
 #|            if self.monitor is not None:
 #|                from .monitor import apply
 #|                apply(out[pos])
@@ -9150,6 +9189,7 @@ if __name__ == "__main__":
 #|
 #|- `#<branch, tag or revision>` after the address for one version, `--block <folder>` if the repository holds several blocks, several addresses if the specification or the test bench live apart, `--svn` or `--git` if the kind is not recognised.
 #|- If the server refuses, it is a question of access: the person runs the same command in a terminal, where Git or SVN can ask for the password. Never ask for a password, and never write one.
+#|- Git sources are pinned submodules of the verification project. Keep the test bench in the parent repository. For a fresh clone, use `python3 -m argos sources init` to restore the recorded commits. Use `sources update` only when asked to try new revisions. Only the owner commits or pushes the project.
 #|- It makes a folder `<name>-argos` and prints where the project stands. Go on with step 3 in that folder, then tell them to open it.
 #|
 #|**They have the project open.** Follow the steps.
@@ -9733,6 +9773,12 @@ if __name__ == "__main__":
 #|
 #|Declare the file of the checks in `[wall] checks` of `argos.cfg`, so that only the oracle can change it.
 #|
+#|## Hierarchy
+#|
+#|Keep new verification code under `tb/` in the parent repository. Use the RTL from the pinned source checkout. If a dependency provides a bench, wrap or adapt it in the parent project. Leave the dependency untouched.
+#|
+#|Set `[project] top` to the DUT module type. Elaborate the bench module with `-top` or `--top-module`. For custom commands, declare `[project] tb_top`. Instantiate the DUT inside the bench, for example `my_ip dut (.clk(clk), .rst_n(rst_n), ...);`. Preserve the instance names of existing benches. Check the actual paths in the run's `dut_instances` field and run `argos doctor`.
+#|
 #|## Rules
 #|
 #|- Agents can be passive: the driver and the sequencer exist only if active, the monitor always.
@@ -9809,6 +9855,7 @@ if __name__ == "__main__":
 #|import re
 #|import subprocess
 #|import sys
+#|from pathlib import Path
 #|
 #|from .cfg import Stop, say
 #|
@@ -9830,11 +9877,18 @@ if __name__ == "__main__":
 #|
 #|
 #|def clean(url):
-#|    return re.sub(r"^(https?://)[^/@]*@", r"\1", url)
+#|    return re.sub(r"(\w[\w+.-]*://)[^/@\s]*:[^/@\s]*@", r"\1",
+#|                  re.sub(r"(https?://)[^/@\s]*@", r"\1", url))
 #|
 #|
 #|def parse(text, kind=None):
 #|    """An address, with an optional revision after '#': branch, tag, commit or SVN revision."""
+#|    local, sep, version = text.partition("#")
+#|    if os.path.isdir(text):
+#|        local, sep, version = text, "", ""
+#|    if local and kind != "svn" and os.path.exists(os.path.join(local, ".git")):
+#|        # Never operate on the designer's working copy or bring in uncommitted changes.
+#|        return parse(Path(local).resolve().as_uri() + sep + version, "git")
 #|    if os.path.isdir(text):
 #|        if os.path.exists(os.path.join(text, "db", "format")) or os.path.exists(os.path.join(text, "HEAD")) and os.path.isdir(os.path.join(text, "objects")):
 #|            return parse("file://" + os.path.abspath(text), kind)            # the repository itself, not a working copy
@@ -9852,7 +9906,10 @@ if __name__ == "__main__":
 #|        kind = "svn" if svn else "git"
 #|    if rev and not re.match(r"^\w[\w./+-]*$", rev):
 #|        raise Stop("'%s' is not a revision" % rev)
-#|    return Source(name_of(url), kind, url.rstrip("/"), rev)
+#|    name = name_of(url)
+#|    if name in (".", "..") or any(c in url for c in "\r\n"):
+#|        raise Stop("invalid source address")
+#|    return Source(name, kind, url.rstrip("/"), rev)
 #|
 #|
 #|def name_of(url):
@@ -9882,6 +9939,63 @@ if __name__ == "__main__":
 #|    return p.returncode, out.strip()
 #|
 #|
+#|def git(root, *args):
+#|    code, out = tool(["git"] + list(args), root, show=False)
+#|    if code:
+#|        raise Stop("git %s failed in %s:\n%s" % (args[0], root, clean(out)))
+#|    return out
+#|
+#|
+#|def gitlink(root, name):
+#|    """The commit recorded by the parent index, even before its first commit."""
+#|    if not os.path.exists(os.path.join(root, ".git")):
+#|        return None
+#|    entry = git(root, "ls-files", "--stage", "--", "sources/" + name)
+#|    m = re.fullmatch(r"160000 ([0-9a-f]+) 0\t.*", entry)
+#|    return m.group(1) if m else None
+#|
+#|
+#|def link(root, items):
+#|    """Register existing checkouts without cloning twice or committing the parent."""
+#|    repos = [s for s in items if s.kind == "git"]
+#|    if not repos:
+#|        return
+#|    if not os.path.exists(os.path.join(root, ".git")):
+#|        git(root, "init", "-q", ".")
+#|    for s in repos:
+#|        path = "sources/" + s.name
+#|        if gitlink(root, s.name):
+#|            # A previous git add can leave a bare gitlink with no URL for other clones.
+#|            if not os.path.isfile(os.path.join(root, ".gitmodules")):
+#|                raise Stop("%s already has a Git pointer but .gitmodules is missing" % path)
+#|            continue
+#|        d = s.dir(root)
+#|        if not os.path.exists(os.path.join(d, ".git")):
+#|            raise Stop("%s is not a Git checkout. Fetch it before linking." % path)
+#|        if git(d, "status", "--porcelain"):
+#|            raise Stop("uncommitted changes in %s. Resolve them before linking" % path)
+#|        url = clean(s.url)
+#|        if clean(git(d, "config", "--get", "remote.origin.url")) != url:
+#|            raise Stop("%s has a different origin from [sources]" % path)
+#|        git(root, "submodule", "add", "--", url, path)
+#|        git(root, "submodule", "absorbgitdirs", "--", path)
+#|        pin = gitlink(root, s.name)
+#|        if pin != git(d, "rev-parse", "HEAD"):
+#|            raise Stop("could not record the checkout of " + path)
+#|        say("Git submodule %s at %s. Review .gitmodules and the staged pointer before committing." % (path, pin[:12]))
+#|
+#|
+#|def init(cfg):
+#|    """Restore the commits in the verification repository index without advancing branches."""
+#|    for s in listed(cfg):
+#|        if s.kind == "git" and gitlink(cfg.root, s.name):
+#|            path = "sources/" + s.name
+#|            if os.path.exists(os.path.join(s.dir(cfg.root), ".git")) and git(s.dir(cfg.root), "status", "--porcelain"):
+#|                raise Stop("uncommitted changes in %s. Resolve them before restoring" % path)
+#|            git(cfg.root, "submodule", "update", "--init", "--recursive", "--checkout", "--", path)
+#|            say("%s: %s" % (path, revision(s, cfg.root)))
+#|
+#|
 #|def fetch(s, root):
 #|    """The first copy. The result is an ordinary working copy: the person can commit from it."""
 #|    d = s.dir(root)
@@ -9893,10 +10007,12 @@ if __name__ == "__main__":
 #|        code, out = tool(["svn", "checkout", "-q"] + (["-r", s.rev] if s.rev else []) + ["--", s.url + ("@" if "@" in s.url.split("/")[-1] else ""), d])
 #|    else:
 #|        code, out = tool(["git", "clone", "-q", "--recurse-submodules", "--", s.url, d])
+#|        if not code and clean(s.url) != s.url:
+#|            git(d, "remote", "set-url", "origin", clean(s.url))
 #|        if not code and s.rev:
 #|            code, out = tool(["git", "checkout", "-q", s.rev, "--"], d)
 #|            if not code:
-#|                tool(["git", "submodule", "-q", "update", "--init", "--recursive"], d)
+#|                code, out = tool(["git", "submodule", "-q", "update", "--init", "--recursive"], d)
 #|    if code:
 #|        other = "git" if s.kind == "svn" else "svn"
 #|        raise Stop("%s could not %s %s%s\n  Try the same address in a terminal: %s. If it is a repository of %s, add --%s" % (
@@ -9909,6 +10025,8 @@ if __name__ == "__main__":
 #|    out = []
 #|    for name, v in cfg.p.items("sources") if cfg.p.has_section("sources") else []:
 #|        w = v.split()
+#|        if not re.fullmatch(r"[\w.-]+", name) or name in (".", ".."):
+#|            raise Stop("invalid source name: " + name)
 #|        if len(w) < 2 or w[0] not in ("git", "svn", "folder"):
 #|            raise Stop("[sources] %s: write 'git <address> [revision]', 'svn <address> [revision]' or 'folder <path>'" % name)
 #|        out.append(Source(name, w[0], w[1], " ".join(w[2:])))
@@ -9918,6 +10036,8 @@ if __name__ == "__main__":
 #|def revision(s, root):
 #|    """What is on the disk now, in the words of the tool."""
 #|    d = s.dir(root)
+#|    if s.kind == "git" and not os.path.exists(os.path.join(d, ".git")):
+#|        return "not initialized: argos sources init" if gitlink(root, s.name) else "not fetched"
 #|    if not os.path.isdir(d):
 #|        return "not fetched"
 #|    if s.kind == "svn" or s.kind == "folder" and os.path.isdir(os.path.join(d, ".svn")):
@@ -9928,7 +10048,9 @@ if __name__ == "__main__":
 #|        return "no version control"
 #|    branch = tool(["git", "-C", d, "rev-parse", "--abbrev-ref", "HEAD"], show=False)[1]
 #|    dirty = tool(["git", "-C", d, "status", "--porcelain", "-uno"], show=False)[1]
-#|    return (branch + " " if branch != "HEAD" else s.rev + " " if s.rev else "") + sha + (", with local changes" if dirty else "")
+#|    pin = gitlink(root, s.name) if s.kind == "git" else None
+#|    note = ", recorded " + pin[:10] if pin and not pin.startswith(sha) else ""
+#|    return (branch + " " if branch != "HEAD" else "") + sha + note + (", with local changes" if dirty else "")
 #|
 #|
 #|def contents(cfg):
@@ -9955,6 +10077,9 @@ if __name__ == "__main__":
 #|        if s.kind == "folder":
 #|            say("%s: a folder of yours, used where it is: %s" % (s.name, old))
 #|            continue
+#|        pin = gitlink(cfg.root, s.name) if s.kind == "git" else None
+#|        if pin and not os.path.exists(os.path.join(d, ".git")):
+#|            git(cfg.root, "submodule", "update", "--init", "--recursive", "--", "sources/" + s.name)
 #|        if not os.path.isdir(d):
 #|            fetch(s, cfg.root)
 #|        elif s.kind == "svn":
@@ -9962,8 +10087,15 @@ if __name__ == "__main__":
 #|            if code or re.search(r"^\s*C\s", out, re.M):
 #|                raise Stop("svn could not update %s without a conflict:\n  %s" % (s.name, "\n  ".join(out.splitlines()[-6:])))
 #|        else:
+#|            if not os.path.exists(os.path.join(d, ".git")):
+#|                raise Stop("missing Git checkout at " + d)
+#|            if pin and git(d, "status", "--porcelain"):
+#|                raise Stop("uncommitted changes in sources/%s. Resolve them before updating" % s.name)
 #|            branch = tool(["git", "-C", d, "symbolic-ref", "-q", "--short", "HEAD"], show=False)[1]
 #|            code, out = tool(["git", "-C", d, "fetch", "-q", "--tags"])
+#|            if not code and pin and not s.rev and not branch:
+#|                # A recursive clone checks out the pinned commit with a detached HEAD.
+#|                code, out = tool(["git", "-C", d, "merge", "-q", "--ff-only", "origin/HEAD"], show=False)
 #|            if not code and s.rev and s.rev != branch:                       # a tag, a commit, or another branch since the last time
 #|                code, out = tool(["git", "-C", d, "checkout", "-q", s.rev, "--"], show=False)
 #|                branch = tool(["git", "-C", d, "symbolic-ref", "-q", "--short", "HEAD"], show=False)[1]
@@ -9974,6 +10106,8 @@ if __name__ == "__main__":
 #|            if code:
 #|                raise Stop("git could not update %s. Your own commits or changes are in the way, nothing was lost:\n  %s" % (
 #|                    s.name, "\n  ".join(out.splitlines()[-6:])))
+#|        if pin and git(d, "rev-parse", "HEAD") != pin:
+#|            say("Review the new DUT revision. To record it in the parent: git add -- sources/" + s.name)
 #|        new = revision(s, cfg.root)
 #|        say("%s: %s" % (s.name, new if old == new else "%s, before it was %s" % (new, old)))
 #|    after = contents(cfg)
@@ -9995,7 +10129,8 @@ if __name__ == "__main__":
 #|    if not listed(cfg):
 #|        say("No repository in argos.cfg: the project is this folder.")
 #|    else:
-#|        say("", "To fetch what is new: python3 -m argos sources update")
+#|        say("", "Restore recorded Git revisions: python3 -m argos sources init",
+#|            "To fetch what is new: python3 -m argos sources update")
 #=== argos/spec.py
 #|"""Reads the specification and keeps the account of what was read.
 #|
@@ -10729,7 +10864,7 @@ if __name__ == "__main__":
 #|
 #|from . import guess
 #|from .cfg import Stop, say
-#|from .sources import fetch, parse, revision
+#|from .sources import fetch, link, parse, revision
 #|from .tools import UVM, library, uvm
 #|
 #|HERE = os.path.dirname(os.path.abspath(__file__))
@@ -10825,7 +10960,7 @@ if __name__ == "__main__":
 #|    root = os.path.abspath(a.to or name + "-argos")
 #|    if os.path.exists(os.path.join(root, "argos.cfg")):
 #|        raise Stop("%s is already there. Go in it: 'python3 -m argos' says where it stands, 'python3 -m argos sources update' fetches what is new" % root)
-#|    if os.path.isdir(root) and os.listdir(root):
+#|    if os.path.isdir(root) and set(os.listdir(root)) - {".git"}:
 #|        raise Stop("%s is not empty. Choose another folder with --to" % root)
 #|    fresh = not os.path.isdir(root)
 #|    for s in got:
@@ -10839,6 +10974,12 @@ if __name__ == "__main__":
 #|        if there:
 #|            say("", "Argos is already in this repository. Open this folder and go on from there:", "  " + there, "", "Then: python3 -m argos")
 #|            return
+#|        link(root, got)
+#|        if any(s.kind == "git" for s in got):
+#|            with open(os.path.join(root, ".gitignore"), "a") as ignore:
+#|                for s in got:
+#|                    if s.kind == "svn":
+#|                        ignore.write("/sources/" + s.name + "/\n")
 #|        shutil.copytree(HERE, os.path.join(root, "argos"), ignore=shutil.ignore_patterns("__pycache__"))
 #|        example = os.path.join(HERE, os.pardir, "demo", "tb")
 #|        if os.path.isdir(example) and not os.path.isdir(os.path.join(root, "argos", "example")):
@@ -10887,6 +11028,8 @@ if __name__ == "__main__":
 #|        self.cfg, self.sim, self.led = cfg, Sim(cfg, quiet), Ledger(cfg)
 #|        build = self.sim.prepare("plain")[1] if cfg.bench() else "no test bench yet"
 #|        inputs = [build, cfg.get("sim", "run", ""), self.sim.need_evidence, digest(Spec(cfg).sources(), cfg.root)]
+#|        if self.sim.bench_top:
+#|            inputs.append(["test bench", self.sim.bench_top])
 #|        if cfg.flag("crossings", "triples"):
 #|            inputs.append("ARGOS_TRIPLES")
 #|        if self.sim.monitor is not None:
@@ -11149,6 +11292,7 @@ if __name__ == "__main__":
 #|endmodule
 #|
 #|module argos_pin_end;
+#|  initial $display("ARGOS_DUT %m");
 #|  final $display("ARGOS_PINS %h", argos_mut_pkg::rec.sig);
 #|endmodule
 #=== argos/sv/argos_pkg.sv
@@ -12704,14 +12848,21 @@ if __name__ == "__main__":
 #|            "{build}/obj/simv +verilator+seed+{seed} {args} > {log} 2>&1")
 #|
 #|
+#|def simulation_top(command):
+#|    """Test bench selected by Xcelium or Verilator, independently of the RTL root."""
+#|    top = re.search(r"""(?:^|\s)(?:-top|--top(?:-module)?)(?:\s+|=)['"]?([\w$]+)['"]?(?=\s|$)""", command)
+#|    return top.group(1) if top else ""
+#|
+#|
 #|def choose(text, what, value, where=None):
 #|    """argos config sim verilator, argos config farm local: writes the lines of a simulator or of a farm in argos.cfg."""
 #|    from .guess import setting
 #|    if what == "sim":
 #|        if value not in ("xcelium", "verilator"):
 #|            raise Stop("argos config sim xcelium   or   argos config sim verilator")
-#|        old = re.search(r"-top(?:-module)?\s+(\S+)", text)
-#|        build, run = commands(value, old.group(1) if old else "tb_top", where or uvm())
+#|        old = re.search(r"^build[ \t]*=([^\n]*(?:\n[ \t]+[^\n]*)*)", text, re.M)
+#|        top = simulation_top(old.group(1)) if old else ""
+#|        build, run = commands(value, top or "tb_top", where or uvm())
 #|        sure = "CHECK" if value == "xcelium" else "" if where or uvm() else "CHECK UVM_HOME: git clone " + UVM
 #|        text = setting(text, "sim", "build", build, sure)
 #|        return setting(text, "sim", "run", run, "CHECK" if value == "xcelium" else "")
@@ -12836,6 +12987,10 @@ if __name__ == "__main__":
 #|        here = os.path.dirname(os.path.abspath(__file__))
 #|        self.never_write = rtl + [cfg.path, l, here, automatic, os.path.join(w, "coverage.json"), os.path.join(w, "auto-lead.json"),
 #|                                  os.path.join(w, "cards"), HOME] + cfg.spec_files()
+#|        # A Git dependency belongs to its own project, including any bench bundled with it.
+#|        if os.path.isfile(os.path.join(cfg.root, ".gitmodules")):
+#|            from argos.sources import listed
+#|            self.never_write += [s.dir(cfg.root) for s in listed(cfg) if s.kind == "git"]
 #|        if role != "oracle":
 #|            self.never_write += self.checks
 #|        if role in ("reader", "second-reader", "skeptic", "saboteur", "lead", "guide"):
@@ -19728,3 +19883,129 @@ if __name__ == "__main__":
 #|        self.assertTrue(w.judge("read_file", {"path": "tb/checks.svh"}, self.d))
 #|        self.assertTrue(w.judge("edit_file", {"path": "myfile"}, self.d))
 #|        self.assertTrue(wall.Wall(self.c, "second-reader").command("python3 -m argos spec audit"))
+#=== tests/test_submodules.py
+#|"""Reproducible verification projects with independently versioned DUTs."""
+#|import contextlib
+#|import io
+#|import os
+#|from pathlib import Path
+#|import shutil
+#|import subprocess
+#|import unittest
+#|from unittest.mock import patch
+#|
+#|import test_argos as base
+#|from argos import sources
+#|from argos.cfg import Config, Stop
+#|from argos.sim import Sim, verdict
+#|from argos.start import start
+#|
+#|
+#|@unittest.skipUnless(shutil.which("git"), "needs git")
+#|class Submodule(base.Tmp):
+#|    def git(self, root, *args):
+#|        return subprocess.check_output(["git", "-c", "user.name=Test", "-c", "user.email=t@example.org"] + list(args),
+#|                                       cwd=str(root), universal_newlines=True).strip()
+#|
+#|    def commit(self, root):
+#|        self.git(root, "add", ".")
+#|        self.git(root, "commit", "-qm", "test revision")
+#|        return self.git(root, "rev-parse", "HEAD")
+#|
+#|    def setUp(self):
+#|        super().setUp()
+#|        self.ip, self.env = Path(self.d, "ip"), Path(self.d, "verify")
+#|        self.ip.mkdir()
+#|        self.git(self.ip, "init", "-q")
+#|        (self.ip / "ip.sv").write_text(base.RTL)
+#|        self.first = self.commit(self.ip)
+#|
+#|    def test_clone_restore_and_update(self):
+#|        # Only the disposable fixtures use local Git transport during recursive checkout.
+#|        with patch.dict(os.environ, GIT_ALLOW_PROTOCOL="file"), contextlib.redirect_stdout(io.StringIO()):
+#|            start([str(self.ip), "--to", str(self.env)])
+#|            self.assertEqual(self.git(self.env, "ls-files", "-s", "sources/ip").split()[:2], ["160000", self.first])
+#|            self.assertTrue((self.env / ".gitmodules").exists())
+#|            self.assertEqual(self.git(self.ip, "status", "--porcelain"), "")
+#|            self.commit(self.env)
+#|            (self.ip / "ip.sv").write_text(base.RTL + "// new delivery\n")
+#|            second = self.commit(self.ip)
+#|            clone = Path(self.d, "clone")
+#|            self.git(self.d, "clone", "-q", str(self.env), str(clone))
+#|            cfg = Config(str(clone / "argos.cfg"))
+#|            dut = clone / "sources/ip"
+#|            self.assertIn("not initialized", sources.revision(sources.listed(cfg)[0], str(clone)))
+#|            from argos.here import text
+#|            self.assertIn("  python3 -m argos sources init", text(cfg))
+#|            sources.init(cfg)
+#|            self.assertEqual(self.git(dut, "rev-parse", "HEAD"), self.first)
+#|            self.assertEqual(cfg.rtl_files(), [str(dut / "ip.sv")])
+#|            sources.update(cfg)
+#|            self.assertEqual(self.git(dut, "rev-parse", "HEAD"), second)
+#|            self.assertEqual(sources.gitlink(str(clone), "ip"), self.first)
+#|            self.assertIn("recorded " + self.first[:10], sources.revision(sources.listed(cfg)[0], str(clone)))
+#|            sources.init(cfg)
+#|            self.assertEqual(self.git(dut, "rev-parse", "HEAD"), self.first)
+#|            (dut / "ip.sv").write_text("// local changes")
+#|            with self.assertRaisesRegex(Stop, "uncommitted"):
+#|                sources.update(cfg)
+#|            with self.assertRaisesRegex(Stop, "uncommitted"):
+#|                sources.init(cfg)
+#|            self.assertEqual((dut / "ip.sv").read_text(), "// local changes")
+#|
+#|    def test_named_branch_and_preinitialized_parent(self):
+#|        self.git(self.ip, "checkout", "-qb", "delivery")
+#|        (self.ip / "ip.sv").write_text(base.RTL + "// delivery branch")
+#|        delivery = self.commit(self.ip)
+#|        self.git(self.ip, "checkout", "-q", "--detach", self.first)
+#|        self.env.mkdir()
+#|        self.git(self.env, "init", "-q")
+#|        with contextlib.redirect_stdout(io.StringIO()):
+#|            start([self.ip.as_uri() + "#delivery", "--to", str(self.env)])
+#|        self.assertEqual(sources.gitlink(str(self.env), "ip"), delivery)
+#|        from argos.wall import Wall
+#|        wall = Wall(Config(str(self.env / "argos.cfg")), "stimulus")
+#|        self.assertTrue(wall.judge("edit_file", {"path": "sources/ip/new_bench.sv"}, str(self.env)))
+#|        self.assertFalse(wall.judge("edit_file", {"path": "tb/new_bench.sv"}, str(self.env)))
+#|
+#|    def test_explicit_tag_stays_fixed(self):
+#|        self.git(self.ip, "tag", "release")
+#|        (self.ip / "ip.sv").write_text(base.RTL + "// newer\n")
+#|        self.commit(self.ip)
+#|        with contextlib.redirect_stdout(io.StringIO()):
+#|            start([str(self.ip) + "#release", "--to", str(self.env)])
+#|            cfg = Config(str(self.env / "argos.cfg"))
+#|            sources.update(cfg)
+#|        self.assertEqual(sources.gitlink(str(self.env), "ip"), self.first)
+#|        self.assertEqual(self.git(self.env / "sources/ip", "rev-parse", "HEAD"), self.first)
+#|
+#|    def test_register_existing_checkout(self):
+#|        self.env.mkdir()
+#|        self.git(self.env, "clone", "-q", self.ip.as_uri(), "sources/ip")
+#|        source = sources.parse(self.ip.as_uri())
+#|        with contextlib.redirect_stdout(io.StringIO()):
+#|            sources.link(str(self.env), [source])
+#|            sources.link(str(self.env), [source])
+#|        self.assertEqual(sources.gitlink(str(self.env), "ip"), self.first)
+#|        self.assertTrue((self.env / "sources/ip/.git").is_file())
+#|
+#|
+#|class Hierarchy(base.Tmp):
+#|    def test_observed_instance(self):
+#|        log = Path(self.d, "run.log")
+#|        for path, status in [("TOP.tb.dut", "pass"), ("tb.wrapper.u_core", "pass"),
+#|                             ("tb", "none"), ("different.dut", "none"), ("", "none")]:
+#|            with self.subTest(path=path):
+#|                text = "ARGOS_DUT %s.argos_pin_end_i\n" % path if path else ""
+#|                log.write_text(text + "UVM_ERROR : 0\nUVM_FATAL : 0\n")
+#|                r = verdict(self.d, 0, False, "tb")
+#|                self.assertEqual(r.status, status)
+#|                if status == "pass":
+#|                    self.assertEqual(r.short()["dut_instances"], [path])
+#|
+#|    def test_dut_cannot_be_simulator_top(self):
+#|        cfg = self.cfg()
+#|        for option in ("--top-module m", "-top m"):
+#|            cfg.p.set("sim", "build", "tool " + option)
+#|            with self.assertRaisesRegex(Stop, "test bench"):
+#|                Sim(cfg).build_or_stop()

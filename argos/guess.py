@@ -88,7 +88,7 @@ def search(roots, base):
     env = sorted(set(os.path.dirname(f) or "." for f in bench))
     env = [d for d in env if not any(d != e and d.startswith(e + "/") for e in env)]
     checks = sorted(f for f in bench if re.search(r"scoreboard|_sb\b|predict|ref_?model|check|_env\b|assert|_sva", os.path.basename(f), re.I))
-    tops = [m for m, f in where.items() if f in bench and re.search(r"\brun_test\b", src[f]) and not any(m in uses[x] for x in where)]
+    tops = [m for m, f in where.items() if f in bench and re.search(r"\brun_test\b|\$finish\b", src[f]) and not any(m in uses[x] for x in where)]
     return {"name": re.sub(r"_top$", "", top) if top else os.path.basename(os.path.abspath(roots[0])), "top": top, "clock": clock,
             "rtl": ["%s/*%s" % (d, e) if d != "." else "*" + e for d, e in dirs], "count": len(rtl), "files": lists[:1], "lists": lists, "spec": named or spec,
             "tests": sorted(set(tests)), "environment": env, "checks": checks, "tb_top": (sorted(tops) or [None])[0],

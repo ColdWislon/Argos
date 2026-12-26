@@ -15,7 +15,7 @@ python3 argos_install.py start https://server/ip/uart.git
 python3 argos_install.py start svn://server/ip/uart/trunk
 ```
 
-It makes the folder `uart-argos`, fetches the repository in `uart-argos/sources/`, and finds the design, the top, the clock, the file list, the specification and the tests. Nothing is ever committed or pushed. If your repository holds a test bench, the agents add their checks there, in the working copy, and you decide what to commit.
+With a Git DUT, Argos creates a verification repository in `uart-argos/`. It registers the design as a Git submodule under `sources/uart/` and stages `.gitmodules` and the exact DUT commit. Argos never commits or pushes the project. It discovers the RTL, clock, file list, specification and existing tests. Keep your own bench, interfaces and checkers in the parent project under `tb/`.
 
 **2. Open `uart-argos` in VS Code** and trust it. In the Copilot chat you see two agents. `guide` talks to you. `lead` does the work, with the others.
 
@@ -47,13 +47,27 @@ To do now
 | One branch, tag or revision | `#v1.2` or `#1234` after the address |
 | Several blocks in the repository | `--block ip/uart` |
 | Design, specification and test bench live apart | give several addresses, Git and SVN together if you like |
-| You already have a working copy | give its folder. It is used where it is |
+| You already have a working copy | Give its folder. Git repository roots use committed files in a separate submodule. Other folders stay in place. |
 | Claude Code instead of Copilot | `--for claude`, then `claude --agent guide` or `claude --agent lead` |
 | No test bench | nothing: the agents write one |
 | No Xcelium, or no LSF | nothing: it takes Verilator if `xrun` is not there, and this machine if `bsub` is not there. See below |
 | The designer delivers a new version | `python3 -m argos sources update`. It says what changed, and what must be done again |
 
-Git and SVN ask for your password themselves. Argos never sees it and writes none in its files. Put `argos.cfg`, `argos_data/` and your test bench under version control: `sources/` and `work/` can be fetched or made again.
+Git and SVN handle authentication. Use credential-free URLs. A local Git path creates a file URL that other machines may not be able to access. Use a shared remote URL for team projects. SVN sources remain separate checkouts.
+
+### Reproduce a DUT revision
+
+Commit the parent project's `.gitmodules`, the submodule pointer, `argos/`, `argos.cfg`, file lists, `argos_data/` and bench together. The DUT keeps its own history. Keep generated `work/` out of Git.
+
+- Clone with `git clone --recurse-submodules <verification-repository>`. After an ordinary clone, run `python3 -m argos sources init` to restore the commits in the parent index, including nested dependencies.
+- For an existing Argos project with standalone Git checkouts listed in `[sources]`, run `python3 -m argos sources link` from the verification root. It registers clean checkouts and leaves existing submodule pointers alone.
+- Use `python3 -m argos sources update` to try the latest delivery on a branch. Explicit tags or commits remain fixed. Check `python3 -m argos sources` and `git diff --submodule`, then run the regression. Stage the new pointer with `git add -- sources/uart` only when you want to adopt it.
+
+### Instantiate the DUT in the bench
+
+Set `[project] top` to the RTL module, for example `uart_top`. Instantiate it in the parent project's SystemVerilog bench. Compile the RTL from `sources/uart/` and the bench from `tb/`. Select the bench as the simulator top with `-top tb_top` or `--top-module tb_top`. For a custom build command, specify `[project] tb_top = tb_top`.
+
+The bound observer reports each elaborated instance, such as `tb_top.dut`. When the bench top is known, a simulation without a DUT below it cannot pass. The HTML report and `dut_instances` in `result.json` show the paths. The original RTL stays unchanged.
 
 ## Verilator, and Linux without LSF
 

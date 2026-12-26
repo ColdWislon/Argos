@@ -13,7 +13,8 @@ Start one from the repository of the block, Git or SVN:
   one address or several     design, specification and test bench may live apart
   #<branch, tag, revision>   after an address, for one version
   --block <folder>           when the repository holds several blocks
-  a folder on the disk       is used where it is, nothing is copied
+  a Git working copy         its committed version becomes a submodule of the new project
+  another local folder       is used where it is
 
 It makes the folder uart-argos, finds what it can, and says what to do next.
 All the commands: python3 -m argos help"""
@@ -30,7 +31,10 @@ def steps(cfg):
     from .sources import listed, revision
     out = []
     got = listed(cfg)
-    out.append(("Bring the project", True, ", ".join("%s %s" % (s.name, revision(s, cfg.root)) for s in got) or "it is in this folder", []))
+    versions = [(s.name, revision(s, cfg.root)) for s in got]
+    missing = any(v.startswith("not initialized") for _, v in versions)
+    out.append(("Bring the project", not missing, ", ".join("%s %s" % row for row in versions) or "it is in this folder",
+                ["python3 -m argos sources init"] if missing else []))
 
     left = [l for l in open(cfg.path, encoding="utf-8") if "CHECK" in l and not l.lstrip().startswith("#")]
     tried = os.path.exists(os.path.join(cfg.work, "doctor.ok"))

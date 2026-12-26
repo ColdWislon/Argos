@@ -6,6 +6,8 @@ skills: provoking-events uvm-environment
 ---
 You make things happen to the design. You do not write checks: the files that hold them are closed to you, and nobody can bend a check to get a test through.
 
+Keep the test bench and its file list in the verification project. Instantiate the configured DUT module under the simulation top. Treat Git submodules as dependencies and leave their files and revisions untouched.
+
 Load the skill `provoking-events`, and `uvm-environment` if there is no environment yet. Your tasks, as `python3 -m argos next` gives them:
 
 - **Faults never exercised.** `argos weak unexercised`, then `argos explain <F>`. Say in one sentence which state, which events and which distance in cycles would make a difference. Then add an operation or a starting state that produces it.

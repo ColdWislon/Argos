@@ -4,6 +4,7 @@ import os
 import re
 import subprocess
 import sys
+from pathlib import Path
 
 from .cfg import Stop, say
 
@@ -25,11 +26,18 @@ class Source(object):
 
 
 def clean(url):
-    return re.sub(r"^(https?://)[^/@]*@", r"\1", url)
+    return re.sub(r"(\w[\w+.-]*://)[^/@\s]*:[^/@\s]*@", r"\1",
+                  re.sub(r"(https?://)[^/@\s]*@", r"\1", url))
 
 
 def parse(text, kind=None):
     """An address, with an optional revision after '#': branch, tag, commit or SVN revision."""
+    local, sep, version = text.partition("#")
+    if os.path.isdir(text):
+        local, sep, version = text, "", ""
+    if local and kind != "svn" and os.path.exists(os.path.join(local, ".git")):
+        # Never operate on the designer's working copy or bring in uncommitted changes.
+        return parse(Path(local).resolve().as_uri() + sep + version, "git")
     if os.path.isdir(text):
         if os.path.exists(os.path.join(text, "db", "format")) or os.path.exists(os.path.join(text, "HEAD")) and os.path.isdir(os.path.join(text, "objects")):
             return parse("file://" + os.path.abspath(text), kind)            # the repository itself, not a working copy
@@ -47,7 +55,10 @@ def parse(text, kind=None):
         kind = "svn" if svn else "git"
     if rev and not re.match(r"^\w[\w./+-]*$", rev):
         raise Stop("'%s' is not a revision" % rev)
-    return Source(name_of(url), kind, url.rstrip("/"), rev)
+    name = name_of(url)
+    if name in (".", "..") or any(c in url for c in "\r\n"):
+        raise Stop("invalid source address")
+    return Source(name, kind, url.rstrip("/"), rev)
 
 
 def name_of(url):
@@ -77,6 +88,63 @@ def tool(cmd, cwd=None, show=True):
     return p.returncode, out.strip()
 
 
+def git(root, *args):
+    code, out = tool(["git"] + list(args), root, show=False)
+    if code:
+        raise Stop("git %s failed in %s:\n%s" % (args[0], root, clean(out)))
+    return out
+
+
+def gitlink(root, name):
+    """The commit recorded by the parent index, even before its first commit."""
+    if not os.path.exists(os.path.join(root, ".git")):
+        return None
+    entry = git(root, "ls-files", "--stage", "--", "sources/" + name)
+    m = re.fullmatch(r"160000 ([0-9a-f]+) 0\t.*", entry)
+    return m.group(1) if m else None
+
+
+def link(root, items):
+    """Register existing checkouts without cloning twice or committing the parent."""
+    repos = [s for s in items if s.kind == "git"]
+    if not repos:
+        return
+    if not os.path.exists(os.path.join(root, ".git")):
+        git(root, "init", "-q", ".")
+    for s in repos:
+        path = "sources/" + s.name
+        if gitlink(root, s.name):
+            # A previous git add can leave a bare gitlink with no URL for other clones.
+            if not os.path.isfile(os.path.join(root, ".gitmodules")):
+                raise Stop("%s already has a Git pointer but .gitmodules is missing" % path)
+            continue
+        d = s.dir(root)
+        if not os.path.exists(os.path.join(d, ".git")):
+            raise Stop("%s is not a Git checkout. Fetch it before linking." % path)
+        if git(d, "status", "--porcelain"):
+            raise Stop("uncommitted changes in %s. Resolve them before linking" % path)
+        url = clean(s.url)
+        if clean(git(d, "config", "--get", "remote.origin.url")) != url:
+            raise Stop("%s has a different origin from [sources]" % path)
+        git(root, "submodule", "add", "--", url, path)
+        git(root, "submodule", "absorbgitdirs", "--", path)
+        pin = gitlink(root, s.name)
+        if pin != git(d, "rev-parse", "HEAD"):
+            raise Stop("could not record the checkout of " + path)
+        say("Git submodule %s at %s. Review .gitmodules and the staged pointer before committing." % (path, pin[:12]))
+
+
+def init(cfg):
+    """Restore the commits in the verification repository index without advancing branches."""
+    for s in listed(cfg):
+        if s.kind == "git" and gitlink(cfg.root, s.name):
+            path = "sources/" + s.name
+            if os.path.exists(os.path.join(s.dir(cfg.root), ".git")) and git(s.dir(cfg.root), "status", "--porcelain"):
+                raise Stop("uncommitted changes in %s. Resolve them before restoring" % path)
+            git(cfg.root, "submodule", "update", "--init", "--recursive", "--checkout", "--", path)
+            say("%s: %s" % (path, revision(s, cfg.root)))
+
+
 def fetch(s, root):
     """The first copy. The result is an ordinary working copy: the person can commit from it."""
     d = s.dir(root)
@@ -88,10 +156,12 @@ def fetch(s, root):
         code, out = tool(["svn", "checkout", "-q"] + (["-r", s.rev] if s.rev else []) + ["--", s.url + ("@" if "@" in s.url.split("/")[-1] else ""), d])
     else:
         code, out = tool(["git", "clone", "-q", "--recurse-submodules", "--", s.url, d])
+        if not code and clean(s.url) != s.url:
+            git(d, "remote", "set-url", "origin", clean(s.url))
         if not code and s.rev:
             code, out = tool(["git", "checkout", "-q", s.rev, "--"], d)
             if not code:
-                tool(["git", "submodule", "-q", "update", "--init", "--recursive"], d)
+                code, out = tool(["git", "submodule", "-q", "update", "--init", "--recursive"], d)
     if code:
         other = "git" if s.kind == "svn" else "svn"
         raise Stop("%s could not %s %s%s\n  Try the same address in a terminal: %s. If it is a repository of %s, add --%s" % (
@@ -104,6 +174,8 @@ def listed(cfg):
     out = []
     for name, v in cfg.p.items("sources") if cfg.p.has_section("sources") else []:
         w = v.split()
+        if not re.fullmatch(r"[\w.-]+", name) or name in (".", ".."):
+            raise Stop("invalid source name: " + name)
         if len(w) < 2 or w[0] not in ("git", "svn", "folder"):
             raise Stop("[sources] %s: write 'git <address> [revision]', 'svn <address> [revision]' or 'folder <path>'" % name)
         out.append(Source(name, w[0], w[1], " ".join(w[2:])))
@@ -113,6 +185,8 @@ def listed(cfg):
 def revision(s, root):
     """What is on the disk now, in the words of the tool."""
     d = s.dir(root)
+    if s.kind == "git" and not os.path.exists(os.path.join(d, ".git")):
+        return "not initialized: argos sources init" if gitlink(root, s.name) else "not fetched"
     if not os.path.isdir(d):
         return "not fetched"
     if s.kind == "svn" or s.kind == "folder" and os.path.isdir(os.path.join(d, ".svn")):
@@ -123,7 +197,9 @@ def revision(s, root):
         return "no version control"
     branch = tool(["git", "-C", d, "rev-parse", "--abbrev-ref", "HEAD"], show=False)[1]
     dirty = tool(["git", "-C", d, "status", "--porcelain", "-uno"], show=False)[1]
-    return (branch + " " if branch != "HEAD" else s.rev + " " if s.rev else "") + sha + (", with local changes" if dirty else "")
+    pin = gitlink(root, s.name) if s.kind == "git" else None
+    note = ", recorded " + pin[:10] if pin and not pin.startswith(sha) else ""
+    return (branch + " " if branch != "HEAD" else "") + sha + note + (", with local changes" if dirty else "")
 
 
 def contents(cfg):
@@ -150,6 +226,9 @@ def update(cfg):
         if s.kind == "folder":
             say("%s: a folder of yours, used where it is: %s" % (s.name, old))
             continue
+        pin = gitlink(cfg.root, s.name) if s.kind == "git" else None
+        if pin and not os.path.exists(os.path.join(d, ".git")):
+            git(cfg.root, "submodule", "update", "--init", "--recursive", "--", "sources/" + s.name)
         if not os.path.isdir(d):
             fetch(s, cfg.root)
         elif s.kind == "svn":
@@ -157,8 +236,15 @@ def update(cfg):
             if code or re.search(r"^\s*C\s", out, re.M):
                 raise Stop("svn could not update %s without a conflict:\n  %s" % (s.name, "\n  ".join(out.splitlines()[-6:])))
         else:
+            if not os.path.exists(os.path.join(d, ".git")):
+                raise Stop("missing Git checkout at " + d)
+            if pin and git(d, "status", "--porcelain"):
+                raise Stop("uncommitted changes in sources/%s. Resolve them before updating" % s.name)
             branch = tool(["git", "-C", d, "symbolic-ref", "-q", "--short", "HEAD"], show=False)[1]
             code, out = tool(["git", "-C", d, "fetch", "-q", "--tags"])
+            if not code and pin and not s.rev and not branch:
+                # A recursive clone checks out the pinned commit with a detached HEAD.
+                code, out = tool(["git", "-C", d, "merge", "-q", "--ff-only", "origin/HEAD"], show=False)
             if not code and s.rev and s.rev != branch:                       # a tag, a commit, or another branch since the last time
                 code, out = tool(["git", "-C", d, "checkout", "-q", s.rev, "--"], show=False)
                 branch = tool(["git", "-C", d, "symbolic-ref", "-q", "--short", "HEAD"], show=False)[1]
@@ -169,6 +255,8 @@ def update(cfg):
             if code:
                 raise Stop("git could not update %s. Your own commits or changes are in the way, nothing was lost:\n  %s" % (
                     s.name, "\n  ".join(out.splitlines()[-6:])))
+        if pin and git(d, "rev-parse", "HEAD") != pin:
+            say("Review the new DUT revision. To record it in the parent: git add -- sources/" + s.name)
         new = revision(s, cfg.root)
         say("%s: %s" % (s.name, new if old == new else "%s, before it was %s" % (new, old)))
     after = contents(cfg)
@@ -190,4 +278,5 @@ def show(cfg):
     if not listed(cfg):
         say("No repository in argos.cfg: the project is this folder.")
     else:
-        say("", "To fetch what is new: python3 -m argos sources update")
+        say("", "Restore recorded Git revisions: python3 -m argos sources init",
+            "To fetch what is new: python3 -m argos sources update")

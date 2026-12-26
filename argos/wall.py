@@ -81,6 +81,10 @@ class Wall(object):
         here = os.path.dirname(os.path.abspath(__file__))
         self.never_write = rtl + [cfg.path, l, here, automatic, os.path.join(w, "coverage.json"), os.path.join(w, "auto-lead.json"),
                                   os.path.join(w, "cards"), HOME] + cfg.spec_files()
+        # A Git dependency belongs to its own project, including any bench bundled with it.
+        if os.path.isfile(os.path.join(cfg.root, ".gitmodules")):
+            from argos.sources import listed
+            self.never_write += [s.dir(cfg.root) for s in listed(cfg) if s.kind == "git"]
         if role != "oracle":
             self.never_write += self.checks
         if role in ("reader", "second-reader", "skeptic", "saboteur", "lead", "guide"):

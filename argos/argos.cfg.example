@@ -5,6 +5,7 @@
 [project]
 name   = my_ip
 top    = my_ip_top                      ; the module under test
+# tb_top = tb_top                       ; set for custom builds without -top or --top-module
 clock  = clk                            ; its clock port, used to sample its pins
 # RTL in which faults are injected and bugs are hunted. Leave out memories, pads, analog models and vendor libraries.
 rtl    = ../design/rtl/*.sv
@@ -21,7 +22,7 @@ work   = ${WORK}/argos/my_ip             ; CHECK
 ledger = argos_data
 
 [sources]
-# The repositories, fetched in sources/. 'python3 -m argos sources update' brings what is new. No password here.
+# Git checkouts are pinned in sources/. Use 'argos sources init' after cloning and 'argos sources update' for new deliveries.
 # ip   = git https://server/ip/uart.git main
 # spec = svn svn://server/docs/uart/trunk 1234
 [valid]

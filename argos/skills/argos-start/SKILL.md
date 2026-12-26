@@ -13,6 +13,7 @@ Go step by step, and stop at the first step that fails. Never overwrite somethin
 
 - `#<branch, tag or revision>` after the address for one version, `--block <folder>` if the repository holds several blocks, several addresses if the specification or the test bench live apart, `--svn` or `--git` if the kind is not recognised.
 - If the server refuses, it is a question of access: the person runs the same command in a terminal, where Git or SVN can ask for the password. Never ask for a password, and never write one.
+- Git sources are pinned submodules of the verification project. Keep the test bench in the parent repository. For a fresh clone, use `python3 -m argos sources init` to restore the recorded commits. Use `sources update` only when asked to try new revisions. Only the owner commits or pushes the project.
 - It makes a folder `<name>-argos` and prints where the project stands. Go on with step 3 in that folder, then tell them to open it.
 
 **They have the project open.** Follow the steps.

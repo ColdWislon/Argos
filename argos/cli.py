@@ -72,7 +72,7 @@ Installation
   (nothing)                  where the project stands, and the one thing to do now
   start <address> [..]       a new project from a repository, Git or SVN. [--block <folder>] [--to <folder>] [--for claude]
                              [--sim xcelium|verilator] [--farm lsf|local]: otherwise what this machine has
-  sources [update]           the repositories of this project, or fetch what is new and say what it changes
+  sources [link|init|update] list repositories, register Git checkouts, restore pins or fetch new revisions
   setup --for claude|copilot [--guide]           installs the agents and the skills here
   plugin [<directory>]       writes the Copilot plugin: help, and your decisions in the chat
   config [<section>.<key> "<value>"]     what is left to check in argos.cfg, or change one line
@@ -880,9 +880,11 @@ def c_config(cfg, a):
 
 def c_sources(cfg, a):
     from . import sources
-    if a.what not in (None, "update"):
-        raise Stop("argos sources   or   argos sources update")
-    (sources.update if a.what else sources.show)(cfg)
+    if a.what == "link":
+        return sources.link(cfg.root, sources.listed(cfg))
+    if a.what not in (None, "init", "update"):
+        raise Stop("argos sources [link|init|update]")
+    {None: sources.show, "init": sources.init, "update": sources.update}[a.what](cfg)
 
 
 def c_doctor(cfg, a):

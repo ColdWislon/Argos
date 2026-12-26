@@ -98,7 +98,8 @@ def tasks(cfg, limit=8, st=None):
         add("oracle", "Declare the events and states to cross in time", "argos events help")
     if not bench:
         if not unsure:                                           # its interfaces follow from the specification that a person accepted
-            add("stimulus", "Write the test bench: there is none yet", "Its file list goes in %s, with argos/sv/argos_pkg.sv first." % cfg.get("project", "files"),
+            add("stimulus", "Write the test bench: there is none yet",
+                "Instantiate %s as dut under the simulation top in the verification project. Keep the RTL checkout unchanged." % cfg.top, "Its file list goes in %s, with argos/sv/argos_pkg.sv first." % cfg.get("project", "files"),
                 "An example that compiles: argos/example (demo/tb in the kit). Then: argos doctor")
         return out[:limit]                                       # checks need a bench to live in
     code = implemented(cfg)

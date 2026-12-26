@@ -73,5 +73,6 @@ module argos_pin #(parameter int IDX = 0, parameter int W = 1, parameter bit OUT
 endmodule
 
 module argos_pin_end;
+  initial $display("ARGOS_DUT %m");
   final $display("ARGOS_PINS %h", argos_mut_pkg::rec.sig);
 endmodule

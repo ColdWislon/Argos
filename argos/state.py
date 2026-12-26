@@ -18,6 +18,8 @@ class State(object):
         self.cfg, self.sim, self.led = cfg, Sim(cfg, quiet), Ledger(cfg)
         build = self.sim.prepare("plain")[1] if cfg.bench() else "no test bench yet"
         inputs = [build, cfg.get("sim", "run", ""), self.sim.need_evidence, digest(Spec(cfg).sources(), cfg.root)]
+        if self.sim.bench_top:
+            inputs.append(["test bench", self.sim.bench_top])
         if cfg.flag("crossings", "triples"):
             inputs.append("ARGOS_TRIPLES")
         if self.sim.monitor is not None:

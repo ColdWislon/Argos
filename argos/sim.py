@@ -42,11 +42,14 @@ class Run(object):
     def __init__(self, d):
         self.dir, self.status, self.why = d, "none", ""
         self.id = self.msg = self.sig = None
+        self.instances = []
         self.check_failed = False
         self.checks, self.pins, self.seen, self.cycles, self.moves = {}, None, [], 0, {}
 
     def short(self):
         data = {"status": self.status, "id": self.id, "sig": self.sig, "msg": (self.msg or "")[:300], "why": self.why}
+        if self.instances:
+            data["dut_instances"] = self.instances
         if hasattr(self, "monitor"):
             data["monitor"] = self.monitor
         return data
@@ -121,7 +124,7 @@ def pin_signature(text):
     return None
 
 
-def verdict(d, code, need_evidence=True):
+def verdict(d, code, need_evidence=True, bench=None):
     r = Run(d)
     log = os.path.join(d, "run.log")
     if not os.path.exists(log):
@@ -139,6 +142,7 @@ def verdict(d, code, need_evidence=True):
     r.seen = [int(x) for x in re.findall(r"^ARGOS_SEEN (\d+)", text, re.M)]
     r.moves = dict((int(i), int(n)) for i, n in re.findall(r"^ARGOS_MOVES (\d+) (\d+)", text, re.M))
     r.pins = pin_signature(text)
+    r.instances = sorted(set(re.findall(r"^ARGOS_DUT[ \t]+(\S+)\.argos_pin_end_i\s*$", text, re.M)))
     ev = read_evidence(os.path.join(d, "evidence.txt"))
     if ev:
         r.cycles = ev["N"]
@@ -193,6 +197,9 @@ def verdict(d, code, need_evidence=True):
     if need_evidence and not sum(a for a, _ in r.checks.values()):
         r.why = "the test ended without a single check"
         return r
+    if bench and not any(p.startswith((bench + ".", "TOP." + bench + ".")) for p in r.instances):
+        r.why = "no DUT instance observed under test bench %s. Check the module instantiation and bind file" % bench
+        return r
     r.status = "pass"
     return r
 
@@ -217,6 +224,8 @@ class Sim(object):
         self.cfg, self.farm = cfg, Farm(cfg, quiet)
         from .monitor import settings
         self.monitor = settings(cfg)
+        from .tools import simulation_top
+        self.bench_top = cfg.get("project", "tb_top", "") or simulation_top(cfg.get("sim", "build", ""))
         self.need_evidence = cfg.flag("sim", "evidence", True)
         self.limit = cfg.num("sim", "timeout_s", 1800)
         self._list = None
@@ -332,6 +341,8 @@ class Sim(object):
 
     def build(self, wanted, quiet=False):
         """wanted: list of (name, replace). Returns {name: None or error text}. Unchanged builds are reused."""
+        if self.bench_top == self.cfg.top:
+            raise Stop("the simulator top must be a test bench instantiating the DUT %s" % self.cfg.top)
         jobs, names, out, stamps = [], [], {}, {}
         for name, replace in wanted:
             d, stamp = self.prepare(name, replace)
@@ -398,7 +409,7 @@ class Sim(object):
         if len(codes) != len(jobs):
             raise Stop("incomplete %s batch: expected %d return codes, received %d" % (label, len(jobs), len(codes)))
         for pos, (d, _), code in zip(positions, jobs, codes):
-            out[pos] = verdict(d, code, self.need_evidence)
+            out[pos] = verdict(d, code, self.need_evidence, self.bench_top)
             if self.monitor is not None:
                 from .monitor import apply
                 apply(out[pos])
