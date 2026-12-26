@@ -37,6 +37,8 @@ class Ask(object):
         ref, alt = c.sim.run("one", runs, "traces")
         if ref.status != "pass":
             raise Stop("%s seed %s does not pass on the design any more" % (f["test"], f["seed"]))
+        if alt.status != "pass" or not ref.pins or not alt.pins or ref.pins == alt.pins:
+            raise Stop("the visible difference could not be reproduced. Run argos recheck %s" % f["key"])
         ports = [p for p in c.sim.top_ports()]
         return d, ports, alt
 
@@ -95,8 +97,6 @@ class Ask(object):
             b.update(nb)
             if k < first:
                 continue
-            if k == first or not any(l.startswith("  cycle") and "=" in l for l in out[-1:]):
-                pass
             if k < c:
                 txt = " ".join("%s=%s" % (names[i], v) for i, v in sorted(na.items()))
                 out.append("  cycle %-6d %s" % (k, txt))
@@ -105,6 +105,8 @@ class Ask(object):
                 txt = " ".join("%s=%s" % (names[i], a[i]) for i in same if i in na or k == c)
                 x, y = (a, b) if design == "A" else (b, a)
                 out.append("  cycle %-6d %s" % (k, txt))
+                if not any(a.get(i) != b.get(i) for i in range(len(ports))):
+                    continue
                 for who, v in (("A", x), ("B", y)):
                     out.append("     device %s:  %s" % (who, " ".join("%s=%s" % (names[i], v.get(i)) for i in range(len(ports))
                                                                        if a.get(i) != b.get(i))))
@@ -129,7 +131,9 @@ class Ask(object):
             raise Stop("the secret of %s is lost (work was purged): ask again" % q)
         fault, right = s["fault"], choice == s["design"]
         if choice == "both":
-            self.led.find("faults", fault)                       # leave the question open if the target has disappeared
+            current = self.led.find("faults", fault)
+            if current["status"] != VISIBLE:
+                raise Stop("%s is no longer a visible fault. Review the latest measurement" % fault)
         self.led.update("answers", q, status="answered", choice=choice, req=req, why=why, fault=fault,
                         outcome="both" if choice == "both" else "silent" if choice == "silent" else
                         "design is right" if right else "design is wrong")
@@ -171,6 +175,9 @@ def explain(cfg, key):
         say("  The pins changed in %s seed %s and no check complained: a blind spot.  argos ask %s" % (f["test"], f["seed"], key))
     elif f["status"] == "detected":
         say("  Caught by %s (%s) in %s seed %s: %s" % (f["by"], f.get("req"), f["test"], f["seed"], f.get("msg", "")))
+    elif f["status"] == "noresult":
+        retry = "argos sabotage run" if f.get("sealed") else "argos recheck " + key
+        say("  Incomplete measurement (%s). Check the simulator logs and retry with %s." % (f.get("why", "no verdict"), retry))
 
 
 def settle(cfg, key, how, why, who):
@@ -182,6 +189,8 @@ def settle(cfg, key, how, why, who):
     f = led.find("faults", key)
     if f["status"] == "detected":
         raise Stop("%s is detected, there is nothing to settle" % key)
+    if f["status"] == "noresult":
+        raise Stop("%s has no verdict. Measure it again before settling it" % key)
     if f["status"] == VISIBLE and how == "equivalent":
         raise Stop("%s changes the pins, so it is not equivalent" % key)
     led.update("faults", key, settled=how, reason=why, settled_by=who)

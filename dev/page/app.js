@@ -32,9 +32,12 @@ const plain=(head,rows,num=[])=>$('div',{class:'scroll'},$('table',{class:'plain
 /* ---- shell */
 const openBugs=D.bugs.filter(b=>['claimed','confirmed'].includes(b.status)),V=D.reqs.filter(r=>r.state==='verified').length;
 const REQ=Object.fromEntries(D.reqs.map(r=>[r.id,r])),failed=D.runs.length-D.counts.pass;
+const unresolved = D.weak.filter(f=>f.status==='noresult');
+const missed = D.weak.filter(f=>f.status!=='noresult');
+const retryFault = f => f.sealed || f.kind==='violation' ? 'argos sabotage run' : 'argos recheck '+f.key;
 const TABS=[['result','Result'],['decide','Your decisions',D.cards.length,'you','cards wait for you'],['bugs','Bugs',openBugs.length,'alert','bugs open'],
  ['spec','Specification',D.reqs.length-V,'','requirements without all their evidence',1],['trace','Traceability'],['timing','Timing',D.cross.missing+D.cross.thin+D.cross.wrong,'','crossings missing, rare or wrong'],
- ['tests','Tests',failed,'alert','simulations that did not pass'],['detection','Detection',D.weak.length,'','injected mistakes that nobody noticed'],['help','Help',0,'','',1]];
+ ['tests','Tests',failed,'alert','simulations that did not pass'],['detection','Detection',D.weak.length,'','faults to investigate'],['help','Help',0,'','',1]];
 const app=document.getElementById('app'),P={},B={},mainEl=$('main');
 const goTab=id=>{for(const [k] of TABS){const on=k===id;P[k].hidden=!on;B[k].setAttribute('aria-selected',String(on));B[k].tabIndex=on?0:-1}
   const t=B[id],l=t.parentNode;if(l.scrollWidth>l.clientWidth)l.scrollLeft=t.offsetLeft-l.clientWidth/2+t.offsetWidth/2;
@@ -45,7 +48,9 @@ const pickTab=(k,focus)=>{goTab(k);if(k==='tests'&&D.runs.length)showRuns('');hi
 for(const [k,t,n,c,mean,gap] of TABS){
   B[k]=$('button',{type:'button',role:'tab',id:'t-'+k,'aria-controls':k,class:gap&&'gap',on:{click:()=>pickTab(k)}},t,n>0&&$('i',{class:c,title:N(n)+' '+mean},N(n)));list.append(B[k]);
   mainEl.append(P[k]=$('div',{class:'panel',role:'tabpanel',id:k,'aria-labelledby':'t-'+k,tabindex:-1}))}
-app.append($('div',{class:'rail'},$('div',{class:'top'},$('h1',null,D.name+', how it was verified'),$('div',{class:'meta'},D.date)),list,$('div',{class:'meta foot'},D.versions.map(v=>$('div',null,`${v[0]}: ${v[1]}`)))),mainEl)}
+const brand = $('div',{class:'brand'},$('span',{'aria-hidden':'true',class:'brand-eye'},$('i')),'Argos');
+const top = $('div',{class:'top'},brand,$('h1',null,D.name),$('div',{class:'meta'},D.date));
+app.append($('div',{class:'rail'},top,list,$('div',{class:'meta foot'},D.versions.map(v=>$('div',null,`${v[0]}: ${v[1]}`)))),mainEl)}
 const put=(tab,...k)=>P[tab].append(...k.flat().filter(Boolean));
 const sect=(id,title,intro,...k)=>$('section',{id},$('h2',null,title),intro&&$('p',{class:'sub'},intro),...k);
 const advice=(tab,beside,...a)=>{a=a.filter(Boolean);if(!a.length)return;const x=$('aside',{class:'advice','aria-label':'Advice'},$('h3',null,'Advice'),$('div',null,a.map(([t,p,c])=>$('article',null,$('h4',null,t),$('p',null,p),c&&cmd(c)))));
@@ -65,29 +70,116 @@ const names=b=>[...new Set((b.events||[]).filter(e=>e[0]===b.moment).map(e=>e[1]
 const runLabels = {pass:'Passed', fail:'Failed', hang:'Timed out', none:'No verdict'};
 
 /* ---- result */
-{const b=openBugs[0],fig=b&&b.moment!=null&&$('figure',null,lanes(b,10),$('figcaption',null,`Cycle ${b.moment}: ${listed(names(b))}${names(b).length>1?' fall together':''}. ${b.seen.replace(/ \(cycle.*$/,'')}.`));
-const then=D.why.slice(1);
-put('result',$('section',{id:'answer',class:'answer '+D.tone+(fig?' two':'')},$('div',null,$('h2',null,D.title),$('p',{class:'why'},D.why[0]),then.map(t=>$('p',{class:'then'},t)),
-    $('div',{class:'acts'},b&&$('a',{class:'btn main',href:'#'+b.id},'See the bug'),!b&&(D.strange.some(f=>!f.bug)?$('a',{class:'btn main',href:'#tests?status=problem'},'See the failures'):D.counts.none?$('a',{class:'btn main',href:'#tests?status=none'},'Review missing verdicts'):D.tone==='good'?$('a',{class:'btn main',href:'#limits'},'Read what it does not say'):D.cards.length>0?$('a',{class:'btn main',href:'#decide'},'See your decisions'):!D.reqs.length&&$('a',{class:'btn main',href:'#spec'},'See the specification')),b&&copyBtn('Copy the ticket for the designer',b.ticket),copyBtn('Copy this summary',D.summary))),fig),
-  D.holds.length>0&&$('section',{id:'holds',style:'margin-top:26px'},$('h3',null,'What holds today'),$('ul',{class:'holds',style:'margin-top:10px'},D.holds.map(h=>$('li',null,mark('ok'),$('span',null,up(h)+'.'))))));
-if (D.runs.length) {
-  const overview = $('nav', {class:'run-overview', 'aria-label':'Simulation results'});
-  for (const [status, label] of Object.entries(runLabels)) {
-    const count = D.counts[status];
-    const content = [$('b', null, N(count)), label];
-    overview.append(count ? $('a', {class:status, href:'#tests?status='+status}, content) : $('span', null, content));
+{
+  const header = $('header',{class:'report-heading'},
+    $('h2',null,'Verification overview'),
+    $('div',{class:'acts'}, D.history.length>1 && $('a',{href:'#progress'},'View changes'),
+      copyBtn('Copy summary',D.summary)));
+  const bug = openBugs[0];
+  const issue = D.strange.some(f=>!f.bug);
+  const primary = bug ? [bug.id, 'View '+bug.id] :
+    issue ? ['tests?status=problem','Inspect failures'] :
+    D.counts.none ? ['tests?status=none','Review missing verdicts'] :
+    D.tone==='good' ? ['limits','Review limitations'] :
+    D.cards.length ? ['decide','Review decisions'] :
+    !D.reqs.length ? ['spec','View specification'] : ['proof','Review evidence'];
+  const figure = bug && bug.moment!=null && bug.events?.length && $('figure',null,
+    $('figcaption',null,$('b',null,'Event trace'),$('span',null,'Cycle '+bug.moment)),
+    lanes(bug,10),$('p',null,bug.seen.replace(/ \(cycle.*$/,'')));
+  const verdict = $('section',{id:'answer',class:'answer '+D.tone+(figure?' two':'')},
+    $('div',null,
+      $('h2',null,mark({bad:'bad',good:'ok',warn:'part'}[D.tone]),D.title),
+      $('p',{class:'why'},D.why[0]),
+      D.why.slice(1).map(t=>$('p',{class:'then'},t)),
+      $('div',{class:'acts'},$('a',{class:'btn main',href:'#'+primary[0]},primary[1]),
+        bug && copyBtn('Copy bug ticket',bug.ticket))),
+    figure || null);
+  put('result',header,verdict);
+
+  const metrics = $('nav',{class:'metrics','aria-label':'Verification metrics'});
+  function metric(label,to,have,total,caption,attention=false) {
+    const fraction = total ? Math.min(have/total,1) : 0;
+    const color = !total ? 'none' : attention ? 'warn' : fraction===1 ? 'good' : 'act';
+    metrics.append($('a',{href:'#'+to},
+      $('span',{class:'meter','aria-hidden':'true',style:'--amount:'+fraction*100+'%;--color:var(--'+color+')'}),
+      $('span',null,$('span',{class:'metric-label'},label),
+        $('strong',null,total ? N(have) : '—',total ? $('small',null,' / '+N(total)) : null),
+        $('span',{class:'metric-note'},caption))));
   }
-  put('result', overview);
-}
-if(D.left.length)put('result',sect('left','What is left, and for whom',null,$('dl',{class:'left'},D.left.map(([g,rows])=>$('div',null,$('dt',{class:g==='you'&&'you'},Object.fromEntries(D.groups)[g]),
-  g==='agents'?$('dd',null,$('div',null,$('ul',null,rows.map(r=>$('li',null,r.text+'. ',$('a',{href:'#'+r.to},'See')))),$('p',{class:'sub'},'In the chat, choose the agent ',$('b',null,'lead'),' and write: “Go on.” It hands out this work.')))
-  :$('dd',null,rows.map(r=>$('div',null,$('p',null,r.text+'. ',r.to&&$('a',{href:'#'+r.to},'See')),$('div',null,r.ask&&$('p',{class:'sub',style:'margin-bottom:8px'},'In the chat, ask the agent ',$('b',null,'guide'),`: “${r.ask}” Or in a terminal:`),r.do[0]&&cmd(r.do[0]))))))))));
-const wave=(a,b,s)=>{const y0=24,y1=5,E=930,hi=s==='ok',x=hi?E-40:b?Math.max(a?18:0,(E-40)*Math.min(a,b)/b):0,c=s==='bad'?'--bad':s==='old'?'--none':'--act',st=`stroke="var(${c})" stroke-width="2" vector-effect="non-scaling-stroke"`;
-  return `<svg class="wave" viewBox="0 0 1000 30" preserveAspectRatio="none" aria-hidden="true">`+(x>0?`<path d="M0 14.5L7 ${y1}H${x-7}L${x} 14.5L${x-7} ${y0}H7Z" ${st} fill="var(${c})" fill-opacity=".2"/>`:'')+
-   (hi?`<path d="M${x} ${y0}H${E-12}L${E-4} ${y1}H1000" ${st.replace(c,'--good')} fill="none"/>`:`<path d="M${x} ${y0}H1000" ${st.replace(c,'--none')} fill="none"/>`)+`<path d="M${E} -7V37" stroke="var(--ink)" stroke-width="1.5" stroke-dasharray="4 3" vector-effect="non-scaling-stroke"/></svg>`};
-put('result',sect('proof','What was proven','Eight questions to ask before you sign. A signal goes high when its proof is complete, and all of them must be high at the dashed line. Open a row to see what was measured, and what it does not say.',
-  $('div',{class:'edge'},$('span',null,'sign-off')),$('div',{class:'proof',style:'margin-top:2px'},D.proof.map(p=>$('details',null,$('summary',null,mark(p.state),$('span',null,p.ask),$('span',{class:'w',html:wave(p.have,p.all,p.state)}),$('span',{class:'v'},p.value),more()),
-    $('div',{class:'in'},$('div',null,$('h4',null,'What was measured'),$('p',null,p.said)),$('div',null,$('h4',null,'What it does not say'),$('p',null,p.limit)),$('p',null,$('a',{href:'#'+p.to},`Open ${TABS.find(t=>t[0]===p.to)[1]}`))))))));
+  metric('Requirements','spec',V,D.reqs.length,D.reqs.length?'Fully verified':'No requirements');
+  metric('Timing','timing',D.cross.done,D.cross.possible,D.cross.wrong ?
+    S(D.cross.wrong,'contradiction') : 'Crossings covered',D.cross.wrong);
+  metric('Detection',unresolved.length ? 'inconclusive' : 'detection',D.faults.detected,D.faults.counted,
+    unresolved.length ? N(unresolved.length)+' inconclusive' : !D.trained && D.faults.counted ?
+    'Remeasure faults' : 'Faults detected',!D.trained || unresolved.length);
+  metric('Simulations','tests',D.counts.pass,D.runs.length,D.runs.length ?
+    (D.masked.length ? 'Passed with fixes' : 'Passed') : 'No runs yet',failed);
+  put('result',metrics);
+  if(D.masked.length && D.runs.length) put('result',$('p',{class:'mask-note'},'Simulations use a temporary fix for ',
+    D.masked.map((id,i)=>[i?', ':'',$('a',{href:'#'+id},id)]),'.'));
+  if (failed) {
+    const overview = $('nav', {class:'run-overview', 'aria-label':'Simulation results'});
+    for (const [status, label] of Object.entries(runLabels)) {
+      const count = D.counts[status];
+      const content = [$('b', null, N(count)), label];
+      overview.append(count ? $('a', {class:status, href:'#tests?status='+status}, content) : $('span', null, content));
+    }
+    put('result', overview);
+  }
+
+  const review = $('div',{class:'review'});
+  const proofs = $('div',{class:'proof'});
+  const pending = D.proof.filter(p=>p.state!=='ok').length;
+  const filters = $('div',{class:'seg',role:'group','aria-label':'Filter sign-off checks'});
+  const labels = {read:'Specification read',accepted:'Human approval',evidence:'Requirement evidence',
+    time:'Event crossings',noticed:'Fault detection',attacked:'RTL review',closed:'Bugs closed',exam:'Blind exam'};
+  for(const p of D.proof) {
+    const link = p.id==='coverage' ? 'coverage' : p.id==='noticed' && unresolved.length ? 'inconclusive' : p.to;
+    const state = {ok:'Complete',part:'Partial',no:'Missing',bad:'Problem',old:'Outdated'}[p.state];
+    proofs.append($('details',{'data-state':p.state},
+      $('summary',null,mark(p.state,state),$('span',null,labels[p.id]||p.short),
+        $('span',{class:'v'},p.value),more()),
+      $('div',{class:'in'},$('h4',null,p.ask),$('p',null,p.said),$('p',{class:'sub'},p.limit),
+        $('a',{href:'#'+link},'Open '+TABS.find(t=>t[0]===p.to)[1]))));
+  }
+  for(const [open,label] of [[false,'All '+D.proof.length],[true,'Open '+pending]]) {
+    filters.append($('button',{type:'button','aria-pressed':String(!open),on:{click:e=>{
+      for(const button of filters.children) button.setAttribute('aria-pressed',String(button===e.currentTarget));
+      for(const proof of proofs.children) proof.hidden=open && proof.dataset.state==='ok';
+      empty.hidden=!open || pending>0;
+    }}},label));
+  }
+  const empty = $('p',{class:'sub',hidden:true},'All sign-off checks are complete.');
+  review.append($('section',{id:'proof'},$('header',null,$('h2',null,'Sign-off checks'),filters),proofs,empty));
+
+  if(D.left.length) {
+    const queue = $('section',{id:'left'});
+    const roles = Object.fromEntries(D.groups);
+    const select = $('select',{'aria-label':'Filter actions by owner'},
+      $('option',{value:''},'All owners'),D.left.map(([id])=>$('option',{value:id},roles[id])));
+    queue.append($('header',null,$('h2',null,'Next actions'),select));
+    const groups = [];
+    for(const [id,rows] of D.left) {
+      const group = $('div',{class:'owner','data-owner':id},$('h3',null,roles[id]));
+      for(const r of rows) {
+        const action = r.to ? $('a',{href:'#'+r.to},r.text) : r.text;
+        const line = $('div',{class:'action'},r.who && $('b',null,r.who+' '),action);
+        if(r.do[0] && id!=='agents') line.append(cmd(r.do[0]));
+        group.append(line);
+      }
+      if(id==='agents') group.querySelector('h3').append(copyBtn('Copy /argos-verify','/argos-verify'));
+      if(id==='you' && rows[0].ask) group.append($('p',{class:'sub small'},'Ask guide “'+rows[0].ask+'” in chat.'));
+      groups.push(group);
+      queue.append(group);
+    }
+    select.addEventListener('change',()=>{
+      for(const group of groups) group.hidden=!!select.value && group.dataset.owner!==select.value;
+    });
+    review.append(queue);
+  }
+  put('result',review);
+  if(D.holds.length) put('result',$('section',{id:'holds'},$('h3',null,'Supporting results'),
+    $('ul',{class:'holds'},D.holds.map(h=>$('li',null,up(h)+'.')))));
 {const h=D.history,now=h[h.length-1],was=h[h.length-2];if(was){
   const d=[['verified','requirement with all its evidence','requirements with all their evidence'],['crossed','crossing seen','crossings seen'],['detected','injected mistake noticed','injected mistakes noticed'],['attacks','attack made','attacks made'],['bugs','bug found','bugs found'],['closed','bug closed','bugs closed'],['requirements','requirement','requirements']]
    .map(([k,o,m])=>[now[k]-was[k],o,m]).filter(x=>x[0]).map(([n,o,m])=>$('li',null,$('b',null,(n>0?'+':'−')+N(Math.abs(n))),' '+(Math.abs(n)===1?o:m)));
@@ -102,6 +194,35 @@ put('result',sect('proof','What was proven','Eight questions to ask before you s
     line('Evidence, in percent',[{n:'Crossings',v:share('crossed','possible')},{n:'Mistakes noticed',v:share('detected','counted')},{n:'Requirements',v:share('verified','requirements')},{n:'Attacks',v:share('attacks','attacks_all')}],100,v=>v),
     line('Bugs',[{n:'Found',v:h.map(p=>p.bugs)},{n:'Closed',v:h.map(p=>p.closed)}],top%2?top+1:top,v=>v)),
     h.length>2&&$('details',null,$('summary',null,'The same figures in a table'),plain(['Date','Requirements','Crossings','Mistakes noticed','Attacks','Bugs','Closed'],h.map(p=>[p.date,`${p.verified} of ${p.requirements}`,`${N(p.crossed)} of ${N(p.possible)}`,`${p.detected} of ${p.counted}`,`${p.attacks} of ${p.attacks_all}`,p.bugs,p.closed])))))}}}
+
+// Old reports may predate the separate RTL fingerprint.
+{
+  const now=D.history[D.history.length-1];
+  const previous=D.history.slice(0,-1).reverse().filter(p=>p.rtl && p.stamp);
+  if(now && now.rtl && previous.length) {
+    const table=$('div'), label=p=>p.rtl+' · '+p.stamp.slice(0,10);
+    const select=$('select',{'aria-label':'Compare with snapshot'},
+      previous.map((p,i)=>$('option',{value:i},p.date+' · '+label(p)+' · #'+(previous.length-i))));
+    const compare=()=>{
+      const p=previous[Number(select.value)];
+      const ratio=(r,a,b)=>r[b] ? N(r[a])+' / '+N(r[b])+' ('+pc(r[a],r[b])+')' : '—';
+      const metric=(title,a,b)=>[title,ratio(p,a,b),ratio(now,a,b)];
+      const detection=r=>r.current_faults ? ratio(r,'detected','counted') : 'Unconfirmed';
+      table.replaceChildren(plain(['Evidence','Baseline','Current'],[
+        ['RTL',p.rtl,now.rtl],['All inputs',p.stamp.slice(0,10),now.stamp.slice(0,10)],
+        ['Temporary fixes',p.masked.join(', ')||'None',now.masked.join(', ')||'None'],
+        ['Verdict',p.verdict,now.verdict],metric('Requirements','verified','requirements'),
+        metric('Timing','crossed','possible'),metric('Simulations','passed','simulations'),
+        ['Fault detection',detection(p),detection(now)],['Open bugs',p.bugs-p.closed,now.bugs-now.closed]
+      ]));
+    };
+    select.value=String(Math.max(0,previous.findIndex(p=>p.rtl!==now.rtl)));
+    select.addEventListener('change',compare);
+    compare();
+    put('result',sect('versions','Compare RTL versions','The input fingerprint also tracks the bench, specification and simulation settings. Changes can affect the comparison.',
+      $('div',{class:'tools'},$('label',null,'Baseline ',select)),table));
+  }
+}
 
 /* ---- the seven distances around an event */
 const COL=['3 to 5 cycles before','2 cycles before','1 cycle before','in the same cycle','1 cycle after','2 cycles after','3 to 5 cycles after'],SHORT=['−3..5','−2','−1','same','+1','+2','+3..5'];
@@ -185,6 +306,20 @@ advice('spec',false,['Read one clause you know by heart','Open its requirements 
   ['What is not in the text cannot be verified','When a sentence is silent on a case, the right answer is a question to its author, not a guess in a check.'])}
 
 /* ---- timing */
+{
+  const c=D.coverage;
+  if(c && (c.rows.length||c.stale||c.missing.length)){
+    const missing=c.missing.length?' Missing metrics include '+c.missing.join(', ')+'.':'';
+    const note=c.stale?'The export is from an earlier version. Import a new measurement.':
+      c.rows.length?'Imported from '+c.source+' on '+c.date+'. Each scope is shown separately.':'No measurements on this version.';
+    const rows=c.rows.slice().sort((a,b)=>a.covered/a.total-b.covered/b.total);
+    put('timing',sect('coverage','Functional and code coverage',note+missing,
+      rows.length>0&&plain(['Scope','Metric','Covered','Rate','Target'],rows.map(r=>[
+        r.scope,r.metric,N(r.covered)+' / '+N(r.total),pc(r.covered,r.total),
+        r.goal?[mark(r.below?'bad':'ok'), ' '+r.goal+' %']:'—']),[2,3,4]),
+      cmd(c.rows.length?'argos coverage show':'argos coverage stamp')));
+  }
+}
 if(D.base.length){
   const states=Object.keys(D.in_state).sort(),counted=new Set(Object.values(D.in_state).flatMap(x=>x.filter((_,i)=>!(i%2)))),near=[0,1,2,3,4,5,6].filter(i=>D.base.some(a=>D.base.some(b=>counted.has(AT.get(cellName(a,b,i))))));let ev=null,state='';
   const pair=(a,b)=>{let miss=0,thin=0,min=Infinity,sum=0,poss=0;const c=state&&S1;for(const i of c?near:[0,1,2,3,4,5,6]){const x=AT.get(cellName(a,b,i));if(x==null)continue;const s=D.cells.status[x];if(s==='i')continue;poss++;const n=c?c[x]||0:D.cells.count[x];sum+=n;min=Math.min(min,n);if(c?!n:s==='m')miss++;else if(!c&&s==='t')thin++}
@@ -210,6 +345,26 @@ if(D.base.length){
    Object.keys(D.states).length>0&&sect('states','Configurations that changed while it was running',`Verifying a configuration once is not enough: it must also change at a bad moment. ${N(D.moves.reduce((t,m)=>t+m[1],0))} changes were seen.`,
     plain(['State','Its values','Changes seen'],Object.entries(D.states).map(([s,v])=>[$('b',null,s),v.join(', '),D.moves.filter(m=>m[0].startsWith(s+':')).map(m=>m[0].slice(s.length+1).replace('>',' to ')+' ('+N(m[1])+')').join(', ')||'none']))));
   draw();
+  if(D.triples){
+    const indices=D.cells.names.map((n,i)=>i).filter(i=>D.cells.names[i].split('=').length===3);
+    const body=$('div'), filter=$('select',{'aria-label':'Triple status'},
+      [['open','Open'],['d','Covered'],['i','Excluded'],['all','All']].map(([value,label])=>$('option',{value},label)));
+    const search=$('input',{type:'search','aria-label':'Search triples',placeholder:'Event name'});
+    const drawTriples=()=>{
+      const rows=indices.filter(i=>(filter.value==='all'||(filter.value==='open'?'mtw':filter.value).includes(D.cells.status[i]))
+        &&D.cells.names[i].toLowerCase().includes(search.value.trim().toLowerCase()));
+      body.replaceChildren($('p',{class:'sub'},S(rows.length,'combination')+(rows.length>100?' · First 100 shown. Refine the search.':'')),
+        plain(['Simultaneous events','Hits','Runs','Status'],rows.slice(0,100).map(i=>{
+          const name=D.cells.names[i], why=D.reasons[D.cells.why[i]];
+          return [D.cells.status[i]==='i'?name:$('a',{href:'#trace?cov='+encodeURIComponent(name.replaceAll('=','&'))},name),
+            N(D.cells.count[i]),N(D.cells.runs[i]),ST[D.cells.status[i]]+(why?' · '+why:'')];
+        }),[1,2]));
+    };
+    filter.onchange=search.oninput=drawTriples;
+    drawTriples();
+    put('timing',sect('triples','Three events in the same cycle','Only simultaneous observations count. Open a combination to see its test and requirement links.',
+      $('div',{class:'tools'},filter,search),body));
+  }
   advice('timing',true,D.cross.missing+D.cross.thin>0?['Close the gaps',`${N(D.cross.missing)} crossings were never seen and ${N(D.cross.thin)} are too rare. The engine moves the events until they meet.`,'argos cross go']:['Now question what is hatched','A crossing excluded by mistake looks just as quiet as one that works.','argos decide impossible'],
     D.cross.wrong>0&&['A reason was false',`${N(D.cross.wrong)} crossings declared impossible were seen.`,'argos cross list wrong'],
     ['Read the column in the middle','Two events in the same cycle need a rule of priority. If the specification gives none, that is a question, not a test.'],
@@ -225,7 +380,10 @@ const cover=(p,v)=>{const m=two(p);for(const [k,n] of two(v))m.set(np+k,n);retur
 const RC=Object.fromEntries(D.reqs.map(r=>[r.id,cover(L.req_pairs[r.id],L.req_values[r.id])])),TC=Object.fromEntries(tests.map(t=>[t,cover(L.test_pairs[t],L.test_values[t])]));
 const T=[];for(const [r,c,x] of L.checks)for(let i=0;i<x.length;i+=3)T.push({r,c,t:x[i]<0?null:tests[x[i]],n:x[i+1],runs:x[i+2]});
 const M=L.faults.map(f=>({id:f[0],file:f[1],line:f[2],kind:f[3],old:f[4],now:f[5],st:f[6],...(f[6]==='noticed'?{r:f[7],c:f[8],t:f[9]}:{}),seed:f[10],extra:f[11],msg:f[12]})),MK=Object.fromEntries(M.map(m=>[m.id,m]));
-const covs=[...L.values.map((v,i)=>({id:v,i:np+i,label:v.replace('=',' = '),g:'Configuration'})),...L.pairs.map(([a,b,all,ok,none],i)=>({id:a+'&'+b,i,a,b,all,ok,none,label:a===b?a+' twice':a+' and '+b,g:'Pairs of events'}))],CK=Object.fromEntries(covs.map(c=>[c.id,c]));
+const covs=[...L.values.map((v,i)=>({id:v,i:np+i,label:v.replace('=',' = '),g:'Configuration'})),...L.pairs.map((entry,i)=>{
+  const events=entry.slice(0,-3),[a,b,third]=events,[all,ok,none]=entry.slice(-3);
+  return {id:events.join('&'),i,a,b,third,all,ok,none,label:a===b?a+' twice':listed(events),g:third?'Simultaneous triples':'Pairs of events'};
+})],CK=Object.fromEntries(covs.map(c=>[c.id,c]));
 const chks=[...new Set([...Object.keys(L.where),...T.map(x=>x.c)])].sort(),caught={},by=(o,k)=>{o[k]=(o[k]||0)+1};for(const m of M)if(m.st==='noticed')for(const k of ['r','c','t'])if(m[k])by(caught,k+m[k]);
 const testsOf={};for(const x of T)if(x.t)(testsOf[x.r]=testsOf[x.r]||new Set()).add(x.t);
 let pick={},order=[],text='',weak=false,shown='req',most={};
@@ -244,8 +402,8 @@ const LISTS={
  chk(p){const c=total(p,'c');return chks.filter(k=>none(p)||c.has(k)).map(k=>({id:k,label:k,code:1,n:c.get(k)||0,unit:'comparison',why:!T.some(x=>x.c===k)?'never ran':!caught['c'+k]&&M.length?'never noticed a mutation':''}))},
  cov(p){const viaReq=p.req||p.chk||p.mut,m=new Map(),src=viaReq?[...new Set(rowsOf(p).map(x=>x.r))].map(r=>RC[r]):(p.test?[p.test]:tests).map(t=>TC[t]);
    for(const s of src)if(s)for(const [k,n] of s)if(!viaReq||!p.test||TC[p.test].has(k))m.set(k,(m.get(k)||0)+n);
-   return covs.filter(c=>none(p)||m.has(c.i)).map(c=>({id:c.id,g:c.g,label:c.label,n:m.get(c.i)||0,unit:viaReq?'verification':c.a?'time':'verification',why:c.a&&c.ok<c.all?`${c.all-c.ok} of ${c.all} distances ${c.none===c.all-c.ok?'never seen':'missing or rare'}`:''}))},
- mut(p){return mutsOf(p).map(m=>({id:m.id,g:m.file,label:`line ${m.line}`,sub:D.fault_text[m.kind]||(m.kind==='violation'?'deliberate violation':m.kind),now:m.now,st:m.st,why:m.st==='noticed'||m.st==='harmless'?'':'nobody noticed it'}))}};
+   return covs.filter(c=>none(p)||m.has(c.i)).map(c=>({id:c.id,g:c.g,label:c.label,n:m.get(c.i)||0,unit:viaReq?'verification':c.a?'time':'verification',why:c.third&&c.ok<c.all?'Missing or rare':c.a&&c.ok<c.all?`${c.all-c.ok} of ${c.all} distances ${c.none===c.all-c.ok?'never seen':'missing or rare'}`:''}))},
+ mut(p){return mutsOf(p).map(m=>({id:m.id,g:m.file,label:`line ${m.line}`,sub:D.fault_text[m.kind]||(m.kind==='violation'?'deliberate violation':m.kind),now:m.now,st:m.st,why:m.st==='noresult'?'inconclusive':m.st==='noticed'||m.st==='harmless'?'':'nobody noticed it'}))}};
 const match=(k,x)=>(!weak||x.why)&&(!text||text.toLowerCase().split(/\s+/).filter(Boolean).every(w=>(x.id+' '+x.label+' '+(x.sub||'')+' '+(x.g||'')+' '+(k==='mut'?MK[x.id].old+' '+MK[x.id].now:'')).toLowerCase().includes(w)));
 const nameOf=(k,v)=>k==='req'?(v[0]==='§'?'Clause '+v.slice(1):v):k==='cov'?CK[v].label:k==='mut'?`${MK[v].file.split('/').pop()}:${MK[v].line}`:v;
 const exists=(k,v)=>k==='req'?(v[0]==='§'?D.spec.some(c=>'§'+c.clause===v):!!REQ[v]):k==='test'?tests.includes(v):k==='chk'?chks.includes(v):k==='cov'?!!CK[v]:!!MK[v];
@@ -254,7 +412,7 @@ const toggle=(k,v)=>{if(pick[k]===v||v==null){delete pick[k];order=order.filter(
 const small=matchMedia('(max-width:760px)'),flow=$('div',{class:'flow'}),says=$('p',{class:'now','aria-live':'polite'}),more5=$('div',{class:'picked'}),wrap=$('div'),seg=$('div',{class:'seg',role:'group','aria-label':'Filter'}),clear=$('button',{type:'button',class:'btn',hidden:true,on:{click:()=>{pick={};order=[];history.replaceState(null,'','#trace');draw()}}},'Clear the choice');
 const input=$('input',{type:'search',placeholder:'Search the five lists','aria-label':'Search the five lists',on:{input:e=>{text=e.target.value;draw()}}});
 for(const [v,t] of [[false,'Everything'],[true,'Only the weak points']])seg.append($('button',{type:'button','aria-pressed':String(v===weak),on:{click:e=>{weak=v;[...seg.children].forEach(b=>b.setAttribute('aria-pressed',String(b===e.currentTarget)));draw()}}},t));
-const MS={noticed:['ok','noticed'],harmless:['na','declared harmless']};
+const MS={noresult:['no','inconclusive'],noticed:['ok','noticed'],harmless:['na','declared harmless']};
 function column([k,title,one]){
   const all=LISTS[k](but(pick,k)),rows=all.filter(x=>match(k,x)),size=k==='req'?D.reqs.length:k==='test'?tests.length:k==='chk'?chks.length:k==='cov'?covs.length:M.length,sel=pick[k],list=$('div',{class:'items',id:'l-'+k,tabindex:-1});
   const cap=most[k]||150;let g=null;
@@ -270,6 +428,7 @@ function column([k,title,one]){
 function sentence(){
   if(!order.length)return !T.length?'Nothing was verified on this version yet: the links come with the first regression that passes.':`Everything meets at the requirement: ${many(tests.length,'test')} and ${many(chks.length,'checker')} verify ${many(D.reqs.length,'requirement')}, among ${N(L.pairs.length)} pairs of events and ${many(L.values.length,'configuration value')}, and ${N(M.filter(m=>m.st==='noticed').length)} of ${many(M.length,'mutation')} were noticed. `;
   const rows=rowsOf(pick),mu=mutsOf(pick).filter(m=>m.st==='noticed').length,u=f=>new Set(rows.map(x=>x[f]).filter(Boolean)).size,n=rows.reduce((s,x)=>s+x.n,0),who=[...order].reverse().map(k=>nameOf(k,pick[k]));
+  if(pick.mut && MK[pick.mut].st==='noresult') return 'The measurement was inconclusive. Repeat it before judging the checker.';
   if(pick.mut&&MK[pick.mut].st!=='noticed')return `${who.join(' + ')}: no check noticed this mutation, so nothing is linked to it.`;
   if(!rows.length)return `${who.join(' + ')}: nothing links them on this version.`;
   const r=u('r');return `${who.join(' + ')}: ${pick.req&&pick.req[0]!=='§'?'':many(r,'requirement')+', '}${many(u('t'),'test')}, ${many(u('c'),'checker')}`+(pick.cov?'':`, ${many(n,'comparison')} at the pins`)+(pick.mut?'.':`, ${mu?many(mu,'mutation')+' noticed':'no mutation noticed'}${pick.cov?' in what they verify':''}.`)}
@@ -282,12 +441,21 @@ const ABOUT={
    return [`Clause ${c.clause}, ${c.title}`,fact(['Where it stands',[['verified','with all their evidence'],['partial','with evidence missing'],['none','not verified'],['open','with an open bug']].filter(([s])=>st(s)).map(([s,t])=>`${st(s)} ${t}`).join(', ')],['Weak points',jump('req',LISTS.req({}).filter(x=>x.why&&x.g===v).map(x=>x.id))]),$('a',{href:'#clause-'+c.clause},'Read the clause')]}
   const r=REQ[v],lack=D.stepnames.filter(([k])=>['no','bad'].includes(r.steps[k][0]));return [`${v}, clause ${r.clause}`,$('p',null,r.says),fact(['In the specification',['“',tick(r.quote[0]),'”']],r.how&&['How it is checked',r.how],T.some(x=>x.r===v)&&['Never verified with',jump('cov',covs.filter(c=>!c.a&&!RC[v].has(c.i)).map(c=>c.id))],['What is missing',lack.length?lack.map(([k,t])=>r.steps[k][1]).map((t,i)=>[i?'; ':'',i?t:up(t)]):'nothing']),$('a',{href:'#'+v},'Its evidence, step by step')]},
  test(v){const rs=D.runs.filter(r=>r.test===v),ok=rs.filter(r=>r.status==='pass').length,cv=[...TC[v].keys()].filter(k=>k<np&&!tests.some(t=>t!==v&&TC[t].has(k))).map(k=>covs[L.values.length+k].id);
-  return [v,fact(['Runs',rs.length?`${N(rs.length)}, ${ok===rs.length?'all passed':N(rs.length-ok)+' did not pass'}, ${N(rs.reduce((s,r)=>s+r.cycles,0))} clock cycles`:'none on this version'],['Requirements that only this test verifies',jump('req',only('t',v,'r'))],['Pairs of events that only this test creates',jump('cov',cv,6)],['Mutations it was the first to notice',N(caught['t'+v])]),rs.length&&$('a',{href:'#tests?q='+encodeURIComponent(v)},'Inspect simulations'),cmd(`argos run ${v} --seed 1`)]},
+  return [v,fact(['Runs',rs.length?`${N(rs.length)}, ${ok===rs.length?'all passed':N(rs.length-ok)+' did not pass'}, ${N(rs.reduce((s,r)=>s+r.cycles,0))} clock cycles`:'none on this version'],['Requirements that only this test verifies',jump('req',only('t',v,'r'))],['Crossings that only this test creates',jump('cov',cv,6)],['Mutations it was the first to notice',N(caught['t'+v])]),rs.length&&$('a',{href:'#tests?q='+encodeURIComponent(v)},'Inspect simulations'),cmd(`argos run ${v} --seed 1`)]},
  chk(v){const w=L.where[v]||[];return [v,w.length?src(w):$('p',{class:'sub'},'The test bench does not name it.'),fact(['Requirements that only this checker verifies',jump('req',only('c',v,'r'))],['Mutations it noticed first',caught['c'+v]?N(caught['c'+v]):'none. Nobody knows yet whether it would complain'])]},
  cov(v){const c=CK[v],never=D.reqs.filter(r=>T.some(x=>x.r===r.id)&&!RC[r.id].has(c.i)).map(r=>r.id);
+  if(c.third){
+    const i=AT.get([c.a,c.b,c.third].join('='));
+    return [c.label,$('p',null,S(D.cells.count[i],'hit')+' across '+S(D.cells.runs[i],'simulation')+' · '+ST[D.cells.status[i]]),
+      $('a',{href:'#triples'},'All simultaneous triples')];
+  }
   return c.a?[c.label,$('p',{class:'sub'},`${up(D.events[c.a]||c.a)}${c.a===c.b?'':'; '+(D.events[c.b]||c.b)}. How many times each distance was seen:`),timeTable(c.a,null,false,null,[c.b])]
    :[c.label,fact(['Requirements never verified with it',jump('req',never)]),$('p',{class:'sub small'},'That is a hole only where the rule applies in this configuration.')]},
- mut(v){const m=MK[v],x=m.t?`argos run ${m.t} --seed ${m.seed} --fault ${v}${m.extra?` --args "${m.extra}"`:''}`:'argos explain '+v;
+ mut(v){
+  const fault = unresolved.find(f=>f.key===v);
+  if(fault) return [v+' · Inconclusive',fault.why || 'No reliable verdict',cmd(retryFault(fault)),
+    $('a',{href:'#inconclusive'},'Review incomplete measurements')];
+  const m=MK[v],x=m.t?`argos run ${m.t} --seed ${m.seed} --fault ${v}${m.extra?` --args "${m.extra}"`:''}`:'argos explain '+v;
   return [`${m.file}, line ${m.line}`,$('pre',{class:'src code diff'},$('span',{class:'o'},'- '+m.old+'\n'),$('span',{class:'w'},'+ '+m.now)),fact(['The mistake',up(D.fault_text[m.kind]||m.kind)],['Noticed by',m.st==='noticed'?[$('code',null,m.c),' in ',$('code',null,m.t),`, seed ${m.seed}`]:m.st==='harmless'?'nobody, and it was declared harmless':'nobody'],m.msg&&['What the checker said',m.msg.replace(/; rules applied before it.*$/,'')]),cmd(x)]}};
 function draw(){
   const at=document.activeElement&&document.activeElement.closest('.col5')?[document.activeElement.closest('.col5').querySelector('.items').id,document.activeElement.dataset.id,document.activeElement.className]:null,top={};flow.querySelectorAll('.items').forEach(l=>top[l.id]=l.scrollTop);
@@ -306,7 +474,7 @@ draw();
 advice('trace',false,['Start from the feature you doubt','Choose its clause, then look at the last list. If no mutation of it was noticed, its checkers have proved little.'],
   ['First does not mean only','A mutation is linked to the check and the test that noticed it first, because its run stops there. Others may see it too. A crossing reaches a mutation only through the requirement they share.'],
   ['Before you remove a test','Choose it: the page lists what only this test verifies or creates.'],
-  ['What coverage means here','Events crossed in time and configurations, as Argos counts them at the pins. The covergroups and the code coverage of IMC are not in this page.'])}
+  ['What coverage means here','Events crossed in time and configurations, as Argos counts them at the pins. External coverage exports appear separately in Timing.'])}
 
 /* ---- tests */
 function simulationBrowser() {
@@ -435,9 +603,26 @@ advice('tests',true,['Green is a beginning','It says that nothing the test bench
 const kinds=Object.entries(D.kinds).sort((a,b)=>(TIME.includes(b[0])-TIME.includes(a[0]))||(b[1].detected+b[1].unnoticed)-(a[1].detected+a[1].unnoticed)),most=Math.max(1,...kinds.map(k=>k[1].detected+k[1].unnoticed+k[1].settled));
 const what={visible:'It changed the pins, and no check complained',absorbed:'It was exercised, but never reached the pins',unexercised:'No test created the situation'};
 const list=(fs,why)=>plain(['Where','In the design','With the mistake',why?'Why it is harmless':'Why nobody noticed'],fs.map(f=>[$('a',{href:'#trace?mut='+f.key},f.kind==='violation'?'violates '+f.req:`${f.file} line ${f.line}`),$('code',null,f.old),$('code',null,f.new),why?`${f.reason} (${f.settled}, ${f.settled_by})`:[what[f.status]||f.status,f.was&&$('span',null,'. ',$('b',null,'An earlier regression noticed it'),` (${f.was}): the tests find it only by luck.`)]]));
-put('detection',sect('noticed',F.counted?`${N(F.detected)} of ${N(F.counted)} mistakes made on purpose were noticed`:'No mistake was injected yet',
-  F.counted?`Small mistakes were made in a copy of the design, one at a time. When all the tests still pass, a real bug of the same kind would pass too.${D.trained?'':' These figures come from an earlier version: measure again before you quote them.'}${D.silent&&!D.silent.length?' With every mistake switched off, the copy changes its pins exactly as often as the design, changes that last no time included.':D.silent?` With every mistake switched off, ${listed(D.silent.map(x=>x[0]))} ${D.silent.length===1?'changes':'change'} more often in the copy, for no time: the values agree at every clock edge.`:''}`:'Until then, nobody knows whether the test bench would see a bug.',!F.counted&&cmd('argos train'),F.counted>0&&!D.trained&&cmd('argos train')),
- D.weak.length>0&&sect('weak',`The ${D.weak.length===1?'one':N(D.weak.length)} that nobody noticed`,'Each one shows a hole in the tests or in the checks.',list(D.weak,false)),
+const title = F.counted ? N(F.detected)+' of '+N(F.counted)+' faults detected' :
+  unresolved.length ? 'Fault measurements incomplete' : D.settled.length ? 'All measured faults set aside' : 'No faults injected yet';
+const explanation = [];
+if(F.counted) explanation.push('Each fault was injected into a copy of the design and tested against the regression.');
+if(!D.trained && F.counted) explanation.push('Measurements are incomplete or out of date. Rerun the campaign before quoting this rate.');
+if(D.silent) explanation.push(D.silent.length ?
+  'With injection off, the copy differs between clock edges on '+listed(D.silent.map(x=>x[0]))+'.' :
+  'With injection off, the pin transition counts match the design.');
+const pending = unresolved.length && sect('inconclusive',S(unresolved.length,'inconclusive measurement'),
+  'These faults are excluded from the detection rate. Inspect the simulator logs before retrying.',
+  unresolved.map(f=>$('article',{class:'measurement'},
+    $('h3',null,$('a',{href:'#trace?mut='+encodeURIComponent(f.key)},f.key),
+      f.sealed ? ' · '+f.req : ' · '+f.file+' line '+f.line),
+    $('p',null,f.why || 'No reliable verdict'),
+    f.test && $('p',{class:'sub small'},f.test+' · Seed '+f.seed),
+    cmd(retryFault(f)))));
+put('detection',sect('noticed',title,explanation.join(' '),
+  !D.trained && (!unresolved.length || unresolved.some(f=>!f.sealed)) && cmd('argos train')),
+ pending,
+ missed.length>0&&sect('weak',S(missed.length,'undetected fault'),'Check the stimulus and the comparisons at the pins.',list(missed,false)),
  sect('exam','The blind exam',null,$('div',{class:'empty'},ex?[$('p',null,$('b',null,`${N(ex.detected)} of ${N(ex.n)} new faults were noticed on ${ex.date}, ${pc(ex.detected,ex.n)}.`),` With 95 % confidence, at least ${(100*ex.at_least).toFixed(1)} % of such faults would be.`),$('p',null,ex.current?'It was taken on this version.':'The design or the test bench changed since. It must be taken again.')]:
    [$('p',null,$('b',null,'Not taken yet.')),$('p',null,'The agents have seen the mistakes above, so that rate flatters them. The exam uses faults that nobody has seen, once. The script opens it when nothing else is left to do.')]),
   D.exams.length>1&&plain(['Exam','Date','Noticed','Rate','At least, with 95 % confidence','In time'],D.exams.slice(-8).map(e=>[e.id,e.date,`${N(e.detected)} of ${N(e.n)}`,pc(e.detected,e.n),(100*e.at_least).toFixed(1)+' %',e.temporal.join(' of ')]),[2,3,4,5])),
@@ -447,7 +632,7 @@ put('detection',sect('noticed',F.counted?`${N(F.detected)} of ${N(F.counted)} mi
     $('div',{class:'num'},`${N(v.detected)} of ${N(v.detected+v.unnoticed)}`)])),
   $('div',{class:'key'},$('span',null,$('i',{style:'background:var(--good)'}),'noticed'),$('span',null,$('i',{style:'background:var(--bad)'}),'not noticed'),$('span',null,$('i',{style:'background:var(--none)'}),'declared harmless')),
   D.settled.length>0&&$('details',null,$('summary',null,`The ${S(D.settled.length,'fault')} declared harmless, with the reason`),list(D.settled,true))));
-advice('detection',true,D.weak.some(f=>f.was)&&['Lost since the last time','A mistake that was noticed once and is not any more points at a situation that no test creates on purpose. Make it happen every time.','argos weak'],D.weak.length>0&&['Each one is a clue','Do not write a test for that one fault. Ask which situation is missing, and add an operation that creates it.',!D.weak.some(f=>f.was)&&'argos weak'],
+advice('detection',true,missed.some(f=>f.was)&&['Lost since the last time','A mistake that was noticed once and is not any more points at a situation that no test creates on purpose. Make it happen every time.','argos weak'],missed.length>0&&['Each one is a clue','Do not write a test for that one fault. Ask which situation is missing, and add an operation that creates it.',!missed.some(f=>f.was)&&'argos weak'],
   ['Set a trap yourself','Break a copy of an RTL file without telling anyone. Argos says whether it sees the difference, in which test and by which check.','argos challenge <file>'],
   D.settled.length>0&&['Harmless is a claim',`${S(D.settled.length,'fault')} left the count because somebody argued that they change nothing. You decide whether that is true.`,'argos decide settled'],
   ['A high rate is not a proof','Injected mistakes are small and local. A case that the designer forgot has no line to break.'])}
@@ -501,7 +686,7 @@ advice('decide',true,['Questions first','The agents stop on them. Write your ans
   ['Try to break each reason','Think of a reset in the middle, an access to another slave, an extreme value.'],['Ten cards, then a pause','Nobody reads fifty of them well in a row. What you have decided is kept.'])}
 
 /* ---- help */
-put('help',$('section',{id:'words'},$('h2',null,'The words of this page'),plain(['Word','What it means'],[['Requirement','One sentence of the specification that can be verified, quoted word for word.'],['Crossing','Two events at a given distance, in clock cycles. For example a write in the same cycle as a flush.'],
+put('help',$('section',{id:'words'},$('h2',null,'The words of this page'),plain(['Word','What it means'],[['Requirement','One sentence of the specification that can be verified, quoted word for word.'],['Crossing','Two events at a given distance in cycles, or three distinct events at once when enabled.'],
    ['Injected mistake, or mutation','A small error made on purpose in a copy of the design, to see whether a test fails.'],['Blind exam','The same with new faults that no agent has seen. It is the only rate worth quoting.'],['Attack','A search for bugs in one piece of the RTL, from one angle: a collision, a limit, an interruption.'],
    ['Declared harmless','An injected mistake that nobody can see from outside, with an argument that a person accepts.'],['Version','The fingerprint of the design and of the test bench. When one of them changes, the evidence starts from zero.']].map(([a,b])=>[$('b',null,a),b]))),
  sect('limits','What this evidence does not cover',null,$('ul',{class:'limits'},

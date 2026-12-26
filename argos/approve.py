@@ -55,26 +55,37 @@ class Approvals(object):
                 out[r["id"]] = (lines, [r.get(k) for k in ("quote", "says", "kind", "latency", "events", "states", "example")])
         elif gate == "impossible":
             cr = Crossings(self.cfg)
-            count = {}
-            for why in cr.wanted().values():
+            count, triples = {}, {}
+            for cell, why in cr.wanted().items():
                 if why:
                     count[why] = count.get(why, 0) + 1
+                    if cell.count("=") == 2:
+                        triples.setdefault(why, []).append(cell)
             from .spec import Spec
             text = dict((c["clause"], c["hash"]) for d in Spec(self.cfg).docs.values() for c in d["clauses"])
 
             def cited(*where):                                   # the content of the clauses, so that a change comes back
                 return [text[n] for w in where for n in re.findall(r"\d+(?:\.\d+)*", str(w or "")) if n in text]
+
+            def reason(what, why, key, h, clauses):
+                # A pair-only decision cannot silently waive additional triples.
+                ident = "X" + hashlib.sha1(json.dumps(h, sort_keys=True).encode()).hexdigest()[:6]
+                evidence = [h, clauses]
+                if key in triples:
+                    evidence.append(sorted(triples[key]))
+                out[ident] = ([what, "excludes %d crossing(s): %s" % (count.get(key, 0), why)], evidence)
+
             for x in cr.e["impossible"]:
-                self._reason(out, "%s   (clause %s)" % (x["cells"], x.get("clause", "not given")), x["why"], count.get(x["why"], 0),
-                             [x["cells"], x["why"]], cited(x.get("clause")))
+                reason("%s   (clause %s)" % (x["cells"], x.get("clause", "not given")), x["why"], x["why"],
+                       [x["cells"], x["why"]], cited(x.get("clause")))
             for p, v in cr.ports.items():
-                self._reason(out, "two events of port %s less than %d cycles apart" % (p, v["gap"]), v["why"],
-                             count.get("%s: %s" % (p, v["why"]), 0), [p, v], cited(*re.findall(r"\d+\.\d+", v["why"])))
+                reason("two events of port %s less than %d cycles apart" % (p, v["gap"]), v["why"],
+                       "%s: %s" % (p, v["why"]), [p, v], cited(*re.findall(r"\d+\.\d+", v["why"])))
             for e, v in cr.events.items():
                 if v.get("gap"):
                     why = v.get("why") or cr.ports.get(cr.port(e), {}).get("why", "no reason")
-                    self._reason(out, "%s less than %d cycles after another event of its port" % (e, v["gap"]), why,
-                                 count.get("%s: %s" % (e, why), 0), [e, v["gap"], why], cited(*re.findall(r"\d+\.\d+", why)))
+                    reason("%s less than %d cycles after another event of its port" % (e, v["gap"]), why,
+                           "%s: %s" % (e, why), [e, v["gap"], why], cited(*re.findall(r"\d+\.\d+", why)))
         elif gate == "settled":
             for f in self.led.load("faults"):
                 if f.get("settled"):
@@ -84,11 +95,6 @@ class Approvals(object):
         else:
             raise Stop("choose one of: " + ", ".join(GATES))
         return dict((k, (l, hashlib.sha1(json.dumps(h, sort_keys=True).encode()).hexdigest()[:12])) for k, (l, h) in out.items())
-
-    @staticmethod
-    def _reason(out, what, why, n, h, clauses):
-        ident = "X" + hashlib.sha1(json.dumps(h, sort_keys=True).encode()).hexdigest()[:6]
-        out[ident] = (["%s" % what, "excludes %d crossing(s): %s" % (n, why)], [h, clauses])
 
     def state(self, gate, item, stamp):
         d = self.last.get((gate, item))

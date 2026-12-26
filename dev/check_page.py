@@ -26,6 +26,50 @@ with sync_playwright() as p:
         tabs = pg.eval_on_selector_all("[role=tab]", "l => l.map(x => x.id)")
         if not tabs:
             bad.append(name + ": no tab found")
+        proofs = pg.locator("#proof details")
+        pending = proofs.count() - pg.locator('#proof details[data-state="ok"]').count()
+        pg.locator("#proof button").last.click()
+        if pg.locator("#proof details:visible").count() != pending or pg.locator('#proof [data-state="ok"]:visible').count():
+            bad.append(name + ": sign-off filter returned the wrong proofs")
+        pg.locator("#proof button").first.click()
+        owner = pg.get_by_role("combobox", name="Filter actions by owner")
+        if owner.count():
+            for value in owner.locator("option").evaluate_all("options => options.slice(1).map(o=>o.value)"):
+                owner.select_option(value)
+                if pg.locator(".owner:visible").evaluate_all("rows=>rows.map(r=>r.dataset.owner)") != [value]:
+                    bad.append(name + ": action filter " + value)
+            owner.select_option("")
+        if pg.locator(".measurement").count():
+            pg.locator('.metrics a[href="#inconclusive"]').click()
+            pg.locator("#inconclusive").wait_for(state="visible")
+            first = pg.locator(".measurement").first
+            first.locator("button").click()
+            if pg.evaluate("window.copiedCommand") != first.locator("code").text_content():
+                bad.append(name + ": copied a different retry command")
+            first.locator("a").click()
+            pg.locator(".picked a[href='#inconclusive']").wait_for(state="visible")
+            pg.click("#t-result")
+        if pg.locator("#versions").count():
+            snapshots = pg.locator("#versions select")
+            snapshots.select_option(index=0)
+            if pg.locator("#versions tbody tr").count() < 5:
+                bad.append(name + ": incomplete comparison")
+        if pg.locator("#coverage").count():
+            pg.click("#t-timing")
+            pg.locator("#coverage").wait_for(state="visible")
+        if pg.locator("#triples").count():
+            pg.click("#t-timing")
+            pg.locator("#triples select").select_option("all")
+            search = pg.locator("#triples input")
+            search.fill("no-such-event-in-the-report")
+            if pg.locator("#triples tbody tr").count():
+                bad.append(name + ": triple search failed")
+            search.fill("")
+            pg.locator("#triples select").select_option("open")
+            link = pg.locator("#triples tbody a").first
+            if link.count():
+                link.click()
+                pg.locator(".picked a[href='#triples']").wait_for(state="visible")
         for t in tabs:
             pg.click("#" + t)
             pg.wait_for_timeout(120)

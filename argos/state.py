@@ -18,6 +18,8 @@ class State(object):
         self.cfg, self.sim, self.led = cfg, Sim(cfg, quiet), Ledger(cfg)
         build = self.sim.prepare("plain")[1] if cfg.bench() else "no test bench yet"
         inputs = [build, cfg.get("sim", "run", ""), self.sim.need_evidence, digest(Spec(cfg).sources(), cfg.root)]
+        if cfg.flag("crossings", "triples"):
+            inputs.append("ARGOS_TRIPLES")
         self.stamp = hashlib.sha256(json.dumps(inputs).encode()).hexdigest()
         self.path = os.path.join(cfg.work, "evidence", self.stamp + ".json")
         self.runs, self.ev, self.trained, self.links = {}, Evidence(), None, {}

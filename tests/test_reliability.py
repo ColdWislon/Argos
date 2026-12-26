@@ -15,6 +15,113 @@ from argos.state import State
 
 
 class Reliability(base.Tmp):
+    def test_fault_requires_an_identifiable_detection(self):
+        from argos.campaign import record_fault
+        ref = ("t1", 1, "", "ab")
+        log = os.path.join(self.d, "run.log")
+        evidence = os.path.join(self.d, "evidence.txt")
+        open(evidence, "w").write("C REQ-001|CHK|3|0\nN 5\nEND\n")
+        for text, code in [("Killed", 137), ("", 124), ("", 1), ("Segmentation fault", 139),
+                           ("xmsim: *F,INTERR: INTERNAL ERROR", 1), ("UVM_FATAL @ 0: reporter [NOCOMP] No components", 1),
+                           ("UVM_FATAL @ 0: top [CONFIG] [SETUP] missing object", 1), ("UVM_ERROR : 1", 0),
+                           ("ARGOS_PINS abxx", 0), ("ARGOS_PINS ab\nARGOS_PINS cd", 0), ("", 0)]:
+            open(log, "w").write(text + "\n" + base.Verdicts.GOOD)
+            run = sim.verdict(self.d, code)
+            self.assertEqual(run.fault_verdict(), "noresult", text)
+            results = {}
+            record_fault(results, 1, ref, run)
+            self.assertEqual(results[1]["status"], "noresult")
+        for pins, status in (("ab", "absorbed"), ("cd", "visible")):
+            open(log, "w").write("ARGOS_PINS " + pins + "\n" + base.Verdicts.GOOD)
+            passed = sim.verdict(self.d, 0)
+            record_fault(results, 2, ref, passed)
+            self.assertEqual(results[2]["status"], status)
+            record_fault(results, 1, ref, passed)
+            self.assertEqual(results[1]["status"], "noresult")
+        record_fault(results, 2, ref, run)
+        self.assertEqual(results[2]["status"], "noresult")
+        for text in ("UVM_ERROR @ 1: test [CHK] [REQ-001] detected",
+                     "xmsim: *E,ASRTST (./top.sv,14): (time 25 NS) Assertion tb.dut.a_one has failed",
+                     "%Error: top.sv:42: Assertion failed in tb.dut: wrong value"):
+            open(log, "w").write(text + "\n")
+            failure = sim.verdict(self.d, 1)
+            self.assertEqual(failure.fault_verdict(), "detected", text)
+            record_fault(results, 1, ref, failure)
+        record_fault(results, 1, ref, run)
+        self.assertEqual((results[1]["by"], results[1]["req"]), ("CHK", "REQ-001"))
+        open(log, "w").write(base.Verdicts.GOOD)
+        open(evidence, "w").write("C REQ-001|CHK|3|1\nN 5\nEND\n")
+        self.assertEqual(sim.verdict(self.d, 0).fault_verdict(), "detected")
+
+    def test_inconsistent_evidence_cannot_add_coverage(self):
+        open(os.path.join(self.d, "run.log"), "w").write(base.Verdicts.GOOD)
+        for row in ("X a=b|1\nX a=b|2", "C REQ-001|CHK|3|0", "G REQ-001|mode=1|0", "C REQ-002|CHK|1|2",
+                    "C |CHK|1|0", "N 10\nEND"):
+            open(os.path.join(self.d, "evidence.txt"), "w").write("C REQ-001|CHK|3|0\n" + row + "\nN 10\nEND\n")
+            self.assertEqual(sim.verdict(self.d, 0).status, "none", row)
+
+    def test_signature_requires_consistent_proofs(self):
+        """Exercise all eight proofs and the real CI command on a small synthetic ledger."""
+        from argos.approve import Approvals
+        from argos.hunt import Hunt
+        from argos.req import Requirements
+        from argos.timing import Crossings
+        cfg = self.cfg()
+        path = os.path.join(self.d, "spec/s.md")
+        open(path, "w").write("# 1 Start\n\nIt stops after 8 cycles.\n")
+        open(os.path.join(self.d, "files.f"), "a").write("tb/checks.svh\n")
+        open(os.path.join(self.d, "tb/checks.svh"), "w").write('`argos_check("REQ-001", "CHK", q, "late")\n')
+        spec.Spec(cfg).load(path)
+        Requirements(cfg).add([dict(base.Person.REQ)])
+        led = Ledger(cfg)
+        led.save_events({"events": {"start": {"says": "started"}},
+                         "impossible": [{"cells": "start>start:1", "why": "minimum two cycles"}]})
+        ap = Approvals(cfg)
+        for gate in ("requirements", "impossible"):
+            ap.decide(gate, ["all"], "approved", "tester")
+        for u in Hunt(cfg).units():
+            for angle in u["angles"]:
+                led.add("hunts", {"unit": u["id"], "angle": angle, "by": "tester", "result": "clear", "hypotheses": []})
+        st = State(cfg)
+        st.trained = "yes"
+        st.runs = {"t1/1": {"status": "pass"}, "t1/2": {"status": "pass"}}
+        st.ev.checks = {"REQ-001": {"CHK": [3, 0]}}
+        for cell, reason in Crossings(cfg).wanted().items():
+            if not reason:
+                st.ev.cells[cell], st.ev.cell_runs[cell] = 3, 2
+        st.save()
+        fault = dict(key="F1", kind="invert", stamp=st.stamp, status="detected", req="REQ-001", by="CHK",
+                     file="rtl/m.sv", line=1, unit="m:1", msg="[REQ-001] late")
+        led.add("faults", fault)
+        led.add("exams", dict(id="EXAM-001", n=1, detected=1, stamp=st.stamp, date="2026-01-01", at_least=.05, temporal=[0, 0]))
+        args = ["-q", "-c", cfg.path, "report", "--require-ready"]
+        main(args)
+
+        def verify_refused(proof):
+            with self.assertRaises(SystemExit) as stopped:
+                main(args)
+            self.assertEqual(stopped.exception.code, 1)
+            with open(os.path.join(cfg.work, "report", "result.json")) as f:
+                result = json.load(f)
+            self.assertFalse(result["ready"])
+            self.assertEqual([p["id"] for p in result["proof"] if p["state"] != "ok"], [proof])
+        ap.decide("requirements", ["REQ-001"], "rejected", "tester", "timing is ambiguous")
+        verify_refused("accepted")
+        ap.decide("requirements", ["REQ-001"], "approved", "tester")
+        st.ev.cells["start>start:1"] = 1
+        st.save()
+        verify_refused("time")
+        del st.ev.cells["start>start:1"]
+        st.save()
+        hunts = led.load("hunts")
+        hunts[0].update(id="HUNT-001", hypotheses=[{"result": "open", "says": "check the reset boundary"}])
+        led.save("hunts", hunts)
+        verify_refused("attacked")
+        Hunt(cfg).close("HUNT-001", 1, "The reset check covers this boundary")
+        led.add("faults", dict(fault, key="F2", by="HANG", msg="stopped after the time limit", req=None))
+        verify_refused("noticed")
+        self.assertEqual(Result(cfg).faults["detected"], 1)
+
     def test_bad_checks_override_clean_summary(self):
         for log, evidence in [(base.Verdicts.GOOD, "C REQ|CHK|2|1\nN 5\nEND\n"),
                               ("UVM_ERROR : 1\n" + base.Verdicts.GOOD, "C REQ|CHK|1|0\nN 5\nEND\n")]:
@@ -206,8 +313,12 @@ class Reliability(base.Tmp):
             f.write("""case "$*" in
 *challenge*|*sab_check*) if test -e "$(dirname "$0")/lost"; then exit 0; fi ;;
 esac
+case "$*" in
+*challenge*|*+ARGOS_FAULT=*) if test -e "$(dirname "$0")/crash"; then echo 'Segmentation fault'; exit 139; fi ;;
+esac
 echo 'ARGOS_PINS ab'
 echo 'ARGOS_SEEN 1'
+echo 'ARGOS_SEEN 2'
 case "$*" in
 *challenge*|*+ARGOS_FAULT=*) echo 'UVM_ERROR @ 1: test [CHK] [REQ-001] detected'; exit 0 ;;
 esac
@@ -223,6 +334,13 @@ echo END >> evidence.txt
         led = Ledger(cfg)
         args = ["-q", "-c", cfg.path]
         main(args + ["regress"])
+        crash = os.path.join(self.d, "crash")
+        open(crash, "w").close()
+        with self.assertRaisesRegex(Stop, "no exam recorded"):
+            main(args + ["exam", "-n", "1"])
+        self.assertFalse(led.completed_exams())
+        self.assertEqual(led.load("faults")[0]["status"], "noresult")
+        os.remove(crash)
         main(args + ["exam", "-n", "1"])
         self.assertEqual(led.completed_exams()[0]["detected"], 1)
         spec.Spec(cfg).load(os.path.join(self.d, "spec/s.md"))
@@ -242,9 +360,17 @@ echo END >> evidence.txt
         os.remove(flag)
         main(args + ["challenge", copy])
         main(args + ["sabotage", "add", edits])
+        open(crash, "w").close()
+        for command in (["challenge", copy], ["sabotage", "run"], ["train", "--sample", "1"]):
+            with self.assertRaisesRegex(Stop, "incomplete"):
+                main(args + command)
+        self.assertTrue(all(f["status"] == "noresult" for f in led.load("faults")))
+        self.assertEqual(led.find("faults", "V001")["why"], "Segmentation fault")
+        os.remove(crash)
         main(args + ["sabotage", "run"])
         self.assertEqual(led.find("faults", "V001")["status"], "detected")
         main(args + ["train", "--sample", "1"])
+        self.assertTrue(all(f["status"] == "detected" for f in led.load("faults")))
         self.assertTrue(led.find("faults", "V001")["sealed"])
         led.add("bugs", dict(base.Verdict.BUG))
         main(args + ["fixed", "BUG-001"])

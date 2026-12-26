@@ -30,7 +30,7 @@ class Case(object):
 
     def crossings_of(self, r):
         names = self.events_of(r)
-        return dict((c, v) for c, v in self.table.items() if any(e in names for e in split(c)[:2]))
+        return dict((c, v) for c, v in self.table.items() if any(e in names for e in split(c)[:-1]))
 
     def judge(self, r):
         """The evidence for one requirement, and the list of what is missing."""

@@ -58,7 +58,8 @@ package argos_pkg;
     static int applied[string];                 // requirement -> times its rule was applied
 
     static int  trace;                          // file for the list of events
-    static bit  opened, done;
+    static bit  opened, done, triples;
+    static int simultaneous[$];
 
     static function int id(string s);
       if (!num.exists(s)) begin
@@ -70,6 +71,7 @@ package argos_pkg;
 
     static function void tick();
       now++;
+      simultaneous.delete();
       if (now == 1 && $test$plusargs("ARGOS_FIRST_ERROR")) stop_at_first_error();
     endfunction
 
@@ -83,6 +85,7 @@ package argos_pkg;
     static function void open();
       string f;
       opened = 1;
+      triples = $test$plusargs("ARGOS_TRIPLES");
       if ($value$plusargs("ARGOS_EVENTS=%s", f)) trace = $fopen(f, "w");
     endfunction
 
@@ -106,6 +109,14 @@ package argos_pkg;
       with_state[k]++;
     endfunction
 
+    static function string triple(string a, string b, string c);
+      string tmp;
+      if (a > b) begin tmp = a; a = b; b = tmp; end
+      if (b > c) begin tmp = b; b = c; c = tmp; end
+      if (a > b) begin tmp = a; a = b; b = tmp; end
+      return {a, "=", b, "=", c};
+    endfunction
+
     static function void ev(string name, string detail = "");
       int e = id(name);
       if (!opened) open();
@@ -117,6 +128,13 @@ package argos_pkg;
         has_prev[e] = 1;
       end
       last[e] = now;
+      // Only a third distinct observation in this cycle can prove a triple.
+      if (triples) begin
+        foreach (simultaneous[i])
+          for (int j = 0; j < i; j++)
+            crossing(triple(nam[simultaneous[j]], nam[simultaneous[i]], name), 1);
+        simultaneous.push_back(e);
+      end
       foreach (events[i]) begin
         int a = events[i];
         u64 p;
@@ -304,6 +322,7 @@ package argos_pkg;
       if (c != "" && offset_c < lead) lead = offset_c;
       ops[a].prepare();
       if (b != a) ops[b].prepare();
+      if (c != "" && c != a && c != b) ops[c].prepare();
       fork
         begin
           clocks(-lead);
@@ -346,11 +365,39 @@ package argos_pkg;
       return 1;
     endfunction
 
+    // Sweep both offsets, nearest first. Stop at the same per-run budget as pairs.
+    task aim_three(string target, string a, string b, string c);
+      int n = argos::hits(target);
+      if (!ways.exists(a) || !ways.exists(b) || !ways.exists(c)) begin
+        `uvm_info("ARGOS_NO_OP", !ways.exists(a) ? a : (!ways.exists(b) ? b : c), UVM_LOW)
+        return;
+      end
+      for (int radius = 0; radius <= reach; radius++)
+        for (int x = -radius; x <= radius; x++)
+          for (int y = -radius; y <= radius; y++) begin
+            if (x != radius && x != -radius && y != radius && y != -radius) continue;
+            foreach (ways[a][i]) foreach (ways[b][j]) foreach (ways[c][k]) begin
+              if (budget <= 0) return;
+              budget--;
+              start();
+              pair(ways[a][i], ways[b][j], x, ways[c][k], y);
+              if (argos::hits(target) > n) return;
+            end
+          end
+      missed++;
+      `uvm_info("ARGOS_UNREACHED", target, UVM_LOW)
+    endtask
+
     // Search the offset that produces a crossing. The pins decide, not the drivers.
     task aim(string c);
       string a, b;
       int d, n, off;
       if (!split(c, a, b, d)) return;
+      // split uses the last delimiter, so a may itself contain a pair.
+      for (int i = 0; i < a.len(); i++) if (a[i] == "=") begin
+        aim_three(c, a.substr(0, i-1), a.substr(i+1, a.len()-1), b);
+        return;
+      end
       if (!ways.exists(a) || !ways.exists(b)) begin
         `uvm_info("ARGOS_NO_OP", ways.exists(a) ? b : a, UVM_LOW)
         return;

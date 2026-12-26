@@ -4,6 +4,7 @@ Agents never edit them. They call argos, which checks what they say before writi
 import json
 import math
 import os
+import re
 import time
 
 from .cfg import Stop
@@ -13,6 +14,15 @@ FILES = ("requirements", "questions", "answers", "faults", "exams", "hunts", "bu
 
 def today():
     return time.strftime("%Y-%m-%d")
+
+
+def upgrade_fault(row):
+    """Older campaigns credited simulator exits and timeouts as detections."""
+    if row.get("status") != "detected" or (row.get("msg") or "").startswith("["):
+        return
+    by = row.get("by") or ""
+    if re.fullmatch(r"HANG|EXIT_-?\d+|Segmentation fault|Killed|Aborted|[EF],\w+|ERROR|UVM_(ERROR|FATAL)", by):
+        row.update(status="noresult", why=by)
 
 
 class Ledger(object):
@@ -30,7 +40,10 @@ class Ledger(object):
                 for n, l in enumerate(f, 1):
                     if l.strip():
                         try:
-                            out.append(json.loads(l))
+                            row = json.loads(l)
+                            if name == "faults":
+                                upgrade_fault(row)
+                            out.append(row)
                         except ValueError:
                             raise Stop("%s line %d is not valid JSON (a merge conflict?)" % (self.path(name), n))
         return out

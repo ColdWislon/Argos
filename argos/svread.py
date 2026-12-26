@@ -444,7 +444,10 @@ class Reader(object):
                     d["type"], explicit = "user", True
                     i += 2
                 elif i + 1 < e and (self.t[i + 1].k == "id" or nxt == "["):
-                    if nxt == "[" and self.match(i + 1, "[", "]") + 1 >= e:
+                    end = i + 1
+                    while end < e and self.t[end].t == "[":
+                        end = self.match(end, "[", "]") + 1
+                    if nxt == "[" and (end >= e or self.t[end].t == "="):
                         d["name"] = t.t
                     else:
                         d["type"], explicit = "user", True
@@ -457,7 +460,7 @@ class Reader(object):
             for k in ("dir", "type", "packed", "signed"):
                 d[k] = last[k]
         if not d["dir"]:
-            d["dir"] = last["dir"] if last else "interface"
+            d["dir"] = "interface" if d["type"] == "user" or not last else last["dir"]
         d["type"] = d["type"] or "logic"
         return d
 

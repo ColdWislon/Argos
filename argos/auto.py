@@ -100,7 +100,7 @@ def turn(cfg, folder, result, config):
                 return result
             if name == "argos cross go" and name in ran:
                 task = Task("stimulus", "After the automatic search: " + task.title,
-                            ["argos cross list missing", "argos cross list thin"])
+                            ["argos cross list missing", "argos cross list thin"] + task.todo[1:])
             elif name in ran:
                 return finish(cfg, result, "stalled", name + " is still required after one attempt")
             elif len(ran) >= MAX_STEPS:

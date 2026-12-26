@@ -18,6 +18,7 @@ HELP = """Argos: agents look for bugs, scripts keep the evidence, humans decide.
 
   next                       what to do now, and which agent should do it
   auto [--plan]              lead runs routine steps up to the next handoff. --plan previews the queue
+  coverage stamp | import <export.csv> --stamp <id> | show    external coverage counts
   status                     can it be signed, what is left and for whom, what was proven
   why <REQ>                  the evidence for one requirement, step by step
   report [--require-ready]   write HTML, Markdown, JUnit and JSON. With the flag, exit 1 unless ready for signature
@@ -38,14 +39,14 @@ Specification
 Simulation (Xcelium or Verilator, on LSF or on this machine)
   run <test> --seed <n> [--count <n>] [--fault <F>] [--args "+X=1"] [--aim "push=flush push>flush:1"]
   regress [--scale 0.5]      all the tests with new seeds, the runs that aim at rare crossings, the test of every past bug
-  cross go | list [missing|thin|wrong|<event>]   crossings of events in time
+  cross go | list [missing|thin|wrong|triples|<event>]   crossings of events in time
   retry                      rerun only simulations without a verdict, with their original seeds and arguments
   triage                     the failures of this version, grouped by signature
   bg <command ..>            run a long command in the background, then:  wait [--minutes 8] | stop
 
 What the environment can detect
   train [--sample <n>]       inject faults and find the blind spots
-  weak [unexercised|absorbed|visible]            the faults nobody noticed
+  weak [unexercised|absorbed|visible|noresult]  missed faults and inconclusive measurements
   explain <F>                one fault, with the RTL around it
   ask [<F>]                  put a blind spot to the specification: A or B?
   answer <ASK> <A|B|both|silent> --req <REQ> --why ".."
@@ -513,7 +514,9 @@ def c_cross(cfg, a):
             sys.exit(1)
         return
     pick = a.args[0] if a.args else "missing"
-    if pick in ("missing", "thin", "wrong", "done", "impossible"):
+    if pick == "triples":
+        cells = sorted("%s  %s x%d" % (k, v, st.ev.cells.get(k, 0)) for k, v in t.items() if k.count("=") == 2)
+    elif pick in ("missing", "thin", "wrong", "done", "impossible"):
         cells = sorted(k for k, v in t.items() if v == pick)
     else:
         cells = sorted("%s  %s x%d" % (k, v, st.ev.cells.get(k, 0)) for k, v in t.items()
@@ -546,6 +549,7 @@ def c_train(cfg, a, only=None):
         "  visible at the pins, no check complained   %d" % c.get("visible", 0),
         "  exercised, never reached the pins          %d" % c.get("absorbed", 0),
         "  never exercised                            %d" % c.get("unexercised", 0),
+        "  without a reliable measurement             %d" % c.get("noresult", 0),
         "  settled with a reason                      %d" % (c.get("equivalent", 0) + c.get("tolerated", 0)),
         "  mistakes in time                           %d of %d detected" % tuple(s["temporal"]),
         "  possible faults in this RTL %d, dropped because they do not compile %d" % (s["pool"], s["dropped"]))
@@ -644,7 +648,9 @@ def c_sabotage(cfg, a):
         for r in rows:
             if r["status"] != "detected":
                 say("  %s violates %s: %s" % (r["key"], r["req"], {
-                    "visible": "the pins changed and no check complained", "absorbed": "no test makes it visible"}.get(r["status"], r["status"])))
+                    "visible": "the pins changed and no check complained", "absorbed": "no test makes it visible"}.get(r["status"], r.get("why", r["status"]))))
+        if any(r["status"] == "noresult" for r in rows):
+            raise Stop("incomplete violation measurements: check the simulator logs and run argos sabotage run again")
     else:
         m = s.missing()
         say("%d requirement(s), %d without a violation. Two or three per requirement, one of them only in a rare situation." % (
@@ -685,8 +691,8 @@ def c_challenge(cfg, a):
     while n < len(pool) and not seen:                            # a few runs of each test, then the others
         part = pool[n:n + max(16, n)]
         got = sim.run("challenge", [(os.path.join(base, Campaign.name(r)),) + r[:3] for r in part], "challenge")
-        seen = [(r, x) for r, x in zip(part, got) if x.status in ("fail", "hang")]
-        missing += len(part) - len(got) + sum(x.status == "none" or x.status == "pass" and not x.pins for x in got)
+        seen = [(r, x) for r, x in zip(part, got) if x.fault_verdict() == "detected"]
+        missing += len(part) - len(got) + sum(x.fault_verdict() == "noresult" for x in got)
         diff += [r for r, x in zip(part, got) if x.status == "pass" and x.pins and x.pins != r[3]]
         n += len(part)
     if seen:
@@ -695,7 +701,7 @@ def c_challenge(cfg, a):
             "  log %s" % os.path.join(x.dir, "run.log"))
         return
     if missing:
-        raise Stop("challenge incomplete: %d run(s) without a verdict or pin data" % missing)
+        raise Stop("challenge incomplete: %d run(s) without a proven detection or a valid pin comparison" % missing)
     if diff:
         say("NOT SEEN, and the pins changed in %d of %d runs, for example %s seed %d. This is a hole in the checks." % (
             len(diff), n, diff[0][0], diff[0][1]))
@@ -804,6 +810,29 @@ def c_guard(cfg, a):
         say("REFUSED:", *["  - " + b for b in bad])
         sys.exit(1)
     say("Nothing to report.")
+
+
+def c_coverage(cfg, a):
+    from . import coverage
+    from .result import pct
+    from .state import State
+    stamp = State(cfg).stamp
+    if a.what == "stamp":
+        return say(stamp)
+    if a.what == "import":
+        if not a.path or not a.stamp:
+            raise Stop("coverage import <export.csv> --stamp <id from argos coverage stamp>")
+        coverage.import_file(cfg, a.path, a.stamp)
+    report = coverage.current(cfg, stamp)
+    if report["stale"]:
+        say("Coverage belongs to a different version. Export again.")
+    if not report["rows"]:
+        say("No coverage imported for this version.")
+    for row in sorted(report["rows"], key=lambda r: r["covered"] / r["total"]):
+        say("%s  %s  %d/%d  %s%s" % (row["scope"], row["metric"], row["covered"], row["total"],
+                                      pct(row["covered"], row["total"]), " below target" if row["below"] else ""))
+    if report["missing"]:
+        say("Missing required metrics: " + ", ".join(report["missing"]))
 
 
 def c_report(cfg, a):
@@ -974,6 +1003,7 @@ def main(argv=None):
     cmd("card", c_card, A("item", nargs="?"))
     cmd("heard", c_heard, A("mark"))
     cmd("decide", c_decide, A("item", nargs="?"))
+    cmd("coverage", c_coverage, A("what", choices=("stamp", "import", "show")), A("path", nargs="?"), A("--stamp"))
     cmd("report", c_report, A("--require-ready", action="store_true", help="exit 1 after writing the report unless ready for signature"))
     cmd("doctor", c_doctor)
     cmd("config", c_config, rest)

@@ -126,23 +126,93 @@ What was proven       eight questions, each with yes, part, no or old
 
 The page has nine tabs:
 
-- **Result**: the verdict, the bug cycle by cycle, what is left and for whom, and what was proven, with what each figure does not say.
+- **Result** shows the verdict and the events around the failure. Select a metric to inspect its evidence. Use **Open** to isolate outstanding sign-off checks and filter **Next actions** by owner. Copy the summary for a review or the verification shortcut for Copilot.
 - **Your decisions**: the same cards as in the chat.
 - **Bugs**: expected, seen, why it is a bug, how to see it again, where to look. One button copies the ticket for the designer. Then the map of the attacks on the RTL.
 - **Specification**: the text itself, sentence by sentence, with its evidence in the margin. Open a requirement to follow it from its sentence to its check. The same thing as a table shows which kind of evidence is missing.
 - **Traceability**: features, tests, checkers, coverage and mutations in five lists that filter each other. Press a requirement: its tests, its checkers, the crossings and configurations seen around it, and the mutations noticed in it. Press a test: what it verifies, and what only this test verifies. "Only the weak points" keeps the requirements and the checkers that never noticed a mutation. The address keeps the choice, for example `index.html#trace?req=REQ-012`.
 - **Timing**: each pair of events, at each distance in clock cycles, in all states or in one configuration at a time.
 - **Tests**: filter by outcome, then search by test, seed, signature, message, arguments or bug ID. Select a simulation to see its diagnostic and copy the replay command. Round markers target rare crossings. The address links to that run in this report.
-- **Detection**: the mistakes made on purpose, those that nobody noticed first, and the blind exam.
+- **Detection** shows undetected faults, the blind exam and a separate list of inconclusive measurements. Open `index.html#inconclusive` to see the reasons and copy the retry commands when measurements are missing.
 - **Help**: the words, what the evidence does not cover, who does what.
 
 Also useful: `python3 -m argos why REQ-012` for one requirement, `python3 -m argos bug BUG-001 --ticket` for one bug.
+
+### Simultaneous events and complex ports
+
+Add `triples = yes` to `[crossings]` to include every combination of three distinct base events in the timing proof. It starts a new evidence version. A triple is observed once per clock cycle, even if a monitor announces the same event twice. Three separate pairwise hits cannot satisfy it. The same minimum hits and independent runs apply to pairs and triples. For large event sets, consider the cost of enumerating all combinations before enabling this option.
+
+```sh
+python3 -m argos cross list triples
+python3 -m argos run evq_cross_test --seed 15 --aim "flush=push=wr_mode"
+python3 -m argos cross go
+```
+
+The crosser varies both offsets within its search budget. Unreached targets remain open. A triple inherits an exclusion from any of its pairs. You can also declare `a=b=c` in the events file with its own reason. Seeing an excluded triple blocks signature. Select **Timing** → **Three events in the same cycle** for counts and links. After automatic search, Copilot receives the remaining targets ranked by missing evidence, high-risk events and rarity.
+
+The pin recorder expands fixed numeric unpacked dimensions in declaration order, including multidimensional arrays. For interface ports list each sampled member. For symbolic unpacked dimensions list each sampled element by numeric index. Directions are relative to the design. This example samples a handshake and two array elements.
+
+```ini
+[observe]
+bus.ready = output
+bus.valid = input
+data[0] = output
+data[1] = output
+
+[valid]
+data = bus.valid && bus.ready
+```
+
+A missing mapping for an interface or symbolic array stops preparation. Check that the selected members and indices cover the full protocol. An element-specific validity condition overrides its array default. Pin names stay consistent in signatures, comparisons and diagnostic traces.
+
+### Functional and code coverage
+
+Use an IMC CSV export with counts, or convert the export to one of the following layouts in CI. Keep all required scopes. Argos accepts UTF-8 CSV and uses the counts for comparisons. It rejects percentages alone, inconsistent totals, unknown metrics and duplicate scope/metric pairs. Parent and child scopes stay separate.
+
+```csv
+scope,metric,covered,total
+top,branch,91,100
+top.queue,covergroup,37,40
+```
+
+```csv
+Instance,Branch,Covergroup
+top,91% (91/100),37/40
+```
+
+Record the input fingerprint **before** collecting coverage. Keep it with the export from that run. Use the same Argos project for import.
+
+```sh
+python3 -m argos coverage stamp > inputs.id
+# Run the instrumented regression and export coverage.csv from the merged database.
+python3 -m argos coverage import coverage.csv --stamp "$(cat inputs.id)"
+python3 -m argos coverage show
+python3 -m argos report --require-ready
+```
+
+The import replaces the previous export in the work directory. Check **Timing** → **Functional and code coverage** or `result.json` for the measured scopes. A changed input fingerprint invalidates the export. The fingerprint cannot verify that an external file came from the claimed run. Preserve the source database and the export in CI.
+
+By default these measurements are informative. To require targets, add the following optional section to `argos.cfg` and adjust the integer percentages for the project.
+
+```ini
+[coverage]
+branch = 90
+covergroup = 95
+```
+
+Each configured metric must be present. Every imported scope with that metric must reach the target. Missing or outdated measurements keep the additional proof open. The stimulus agent uses below-target metrics to plan new scenarios. A person or CI supplies the actual export.
+
+Under **Result**, select **Compare RTL versions** to compare earlier snapshots with the current one. The table shows both denominators, the RTL source fingerprint, the overall simulation fingerprint and temporary fixes. Snapshots predating these fingerprints still contribute to the trend charts.
 
 ### Use the report in CI
 
 `python3 -m argos report` writes all four files for every verdict. To require a result ready for human signature, run `python3 -m argos report --require-ready`. After writing the files, this command exits with code 0 for `ready` and 1 for `blocked` or `incomplete`. In Jenkins, publish `junit.xml` and archive the whole report folder in an `always` step so you can inspect failed builds.
 
 Read `verdict` and `ready` in the current build's `result.json`. An open bug or unexplained failure gives `blocked`. Missing evidence or a simulation without a verdict gives `incomplete` when nothing else blocks signature. The original summary fields are still available.
+
+An unresolved refusal, an open hunt hypothesis or a crossing observed despite its exclusion keeps the corresponding proof incomplete. The blind exam reports the number of faults detected out of the number measured. Its completion alone cannot establish readiness.
+
+For fault injection, a detection requires a UVM diagnostic tagged with `[REQ-…]`, a recognized assertion failure, or a failed comparison in the evidence file. A timeout, crash or missing pin signature leaves the measurement inconclusive unless a check caught the fault. Use `argos weak noresult` and `argos explain <key>` to investigate. Repeat the measurement with `argos recheck <key>` for a generated fault or `argos sabotage run` for a sealed violation. Run `argos train` again after an incomplete training campaign.
 
 - `stamp` identifies the simulation inputs, including the specification sources, design, test bench, file list options and run command. `counts` separates `pass`, `fail`, `hang` and `none`.
 - `open_bugs` includes the affected requirement and whether a temporary fix masks the bug. Each open bug also fails a JUnit case.
@@ -294,13 +364,15 @@ The order of the events inside one instant was compared in Icarus Verilog 12, on
 
 Tested on the demo in VS Code 1.151.1 with GitHub Copilot Chat 0.79.0. After trusting the demo folder, Copilot listed 9 workspace agents, 14 skills and 10 hooks. Only `guide` and `lead` appeared in the agent picker. The report task generated the HTML report and the decisions task stopped without saving when cancelled. Separate tests ran the generated hook commands with simulated tool calls.
 
+Verilator 5.054 also ran a targeted UVM triple on a copy of the demo and the standalone HDL fixture in `dev/check_hdl.py`. The latter runs `exam`, `sabotage`, `challenge`, `ask`, `answer`, `claim` and `fixed` against a small counter. It deliberately leaves two outputs unchecked to test blind spots on an interface and an array. Its data is temporary and independent of the demo.
+
 **Never run:**
 
 - `start` on a server that asks for a password, a certificate or an SSH key.
 - Xcelium, IMC, Jasper and a real LSF. The commands come from the documentation. LSF was tested with an imitation, killed jobs included.
 - The agents as separate sessions with a real model. One model played the roles while the kit was written.
 - A complete Copilot Chat session with a live model in VS Code. The Python tests use simulated tool responses for the decision cards.
-- An end-to-end HDL simulation of `exam`, `sabotage`, `challenge`, `answer` and `fixed`. The Python tests exercise these commands with controlled simulator output or temporary ledgers.
+- Full advanced campaigns on the UVM demo with its human approvals and a licensed simulator.
 
 Known holes of the demo environment: it never writes IRQ_STAT with only the second strobe set, and the event 0000 is left to chance. A saboteur should find both.
 
@@ -308,11 +380,11 @@ Known holes of the demo environment: it never writes IRQ_STAT with only the seco
 
 - Nobody can prove that all the bugs were found. The page says what was tried, how well mistakes are noticed, and what is left.
 - Injected faults are simpler than real bugs. The demo and its environment were written by the same author, so its figures are favourable.
-- Pairs of events are covered systematically. Three events together are tried at random.
+- Simultaneous triples require the optional triples setting. Ordered three-event sequences across different cycles are outside this metric.
 - RTL simulation only. Clock domain crossings, gate-level timing and power need their own tools.
 - No fault is injected in the logic that makes a clock, an asynchronous reset or the enable of a latch: there, an event that lasts no time would matter. The page counts these places. Check them with your own tools.
-- Interfaces and unpacked arrays at the top level are not observed by the fault measurement.
-- The page links a mutation to the first check and the first test that noticed it, not to all of them. Coverage there means events crossed in time and configurations: covergroups and the code coverage of IMC are not imported.
+- Interfaces and symbolic arrays require explicit pin mappings. Literal array expansion is limited to 4,096 elements per port. Each observed leaf must fit in 1,024 bits.
+- The page links a mutation to the first check and the first test that noticed it, not to all of them. Traceability uses observed events and configurations. External CSV measurements appear separately. Argos does not open binary IMC databases.
 - A run with a fault stops early only on a `uvm_error`. After the failure of an assertion that does not call it, the run goes to its end: same result, more time. `argos doctor` compares both on your test bench.
 
 ## Sources

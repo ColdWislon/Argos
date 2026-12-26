@@ -27,6 +27,8 @@ Put them in a class that extends `argos_crosser`, implement `clocks(n)`, add the
 
 The engine runs pairs and triples with a random offset. `argos cross go` gives it the list of the missing crossings: it moves the offset until the pins show each one. What it cannot reach, it reports. The runs that reached rare crossings are kept in the ledger, and belong to every regression from then on.
 
+When [crossings] has triples = yes, three different base events observed in the same cycle count as a target. Use argos cross list triples and --aim "push=flush=write" to move both offsets. Pairwise hits in separate cycles do not count. After automatic search, focus on unseen high-risk combinations before rare ones.
+
 To see one crossing now: `argos run <test> --seed 1 --aim "push=flush"`.
 
 ## From an unnoticed fault to an operation

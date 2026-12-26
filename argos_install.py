@@ -4,7 +4,7 @@
     python3 argos_install.py start <address of the Git or SVN repository>      a project ready to open, in one step
     python3 argos_install.py [directory]        only writes the kit there (default: argos-kit), then read README.md
 
-Everything is in this file, in plain text: each of the 114 files starts at a line "#=== path", and its lines follow after "#|".
+Everything is in this file, in plain text: each of the 117 files starts at a line "#=== path", and its lines follow after "#|".
 Nothing is downloaded but the repository that you name, and nothing is written outside the new folder."""
 import os
 import shutil
@@ -191,23 +191,93 @@ if __name__ == "__main__":
 #|
 #|The page has nine tabs:
 #|
-#|- **Result**: the verdict, the bug cycle by cycle, what is left and for whom, and what was proven, with what each figure does not say.
+#|- **Result** shows the verdict and the events around the failure. Select a metric to inspect its evidence. Use **Open** to isolate outstanding sign-off checks and filter **Next actions** by owner. Copy the summary for a review or the verification shortcut for Copilot.
 #|- **Your decisions**: the same cards as in the chat.
 #|- **Bugs**: expected, seen, why it is a bug, how to see it again, where to look. One button copies the ticket for the designer. Then the map of the attacks on the RTL.
 #|- **Specification**: the text itself, sentence by sentence, with its evidence in the margin. Open a requirement to follow it from its sentence to its check. The same thing as a table shows which kind of evidence is missing.
 #|- **Traceability**: features, tests, checkers, coverage and mutations in five lists that filter each other. Press a requirement: its tests, its checkers, the crossings and configurations seen around it, and the mutations noticed in it. Press a test: what it verifies, and what only this test verifies. "Only the weak points" keeps the requirements and the checkers that never noticed a mutation. The address keeps the choice, for example `index.html#trace?req=REQ-012`.
 #|- **Timing**: each pair of events, at each distance in clock cycles, in all states or in one configuration at a time.
 #|- **Tests**: filter by outcome, then search by test, seed, signature, message, arguments or bug ID. Select a simulation to see its diagnostic and copy the replay command. Round markers target rare crossings. The address links to that run in this report.
-#|- **Detection**: the mistakes made on purpose, those that nobody noticed first, and the blind exam.
+#|- **Detection** shows undetected faults, the blind exam and a separate list of inconclusive measurements. Open `index.html#inconclusive` to see the reasons and copy the retry commands when measurements are missing.
 #|- **Help**: the words, what the evidence does not cover, who does what.
 #|
 #|Also useful: `python3 -m argos why REQ-012` for one requirement, `python3 -m argos bug BUG-001 --ticket` for one bug.
+#|
+#|### Simultaneous events and complex ports
+#|
+#|Add `triples = yes` to `[crossings]` to include every combination of three distinct base events in the timing proof. It starts a new evidence version. A triple is observed once per clock cycle, even if a monitor announces the same event twice. Three separate pairwise hits cannot satisfy it. The same minimum hits and independent runs apply to pairs and triples. For large event sets, consider the cost of enumerating all combinations before enabling this option.
+#|
+#|```sh
+#|python3 -m argos cross list triples
+#|python3 -m argos run evq_cross_test --seed 15 --aim "flush=push=wr_mode"
+#|python3 -m argos cross go
+#|```
+#|
+#|The crosser varies both offsets within its search budget. Unreached targets remain open. A triple inherits an exclusion from any of its pairs. You can also declare `a=b=c` in the events file with its own reason. Seeing an excluded triple blocks signature. Select **Timing** → **Three events in the same cycle** for counts and links. After automatic search, Copilot receives the remaining targets ranked by missing evidence, high-risk events and rarity.
+#|
+#|The pin recorder expands fixed numeric unpacked dimensions in declaration order, including multidimensional arrays. For interface ports list each sampled member. For symbolic unpacked dimensions list each sampled element by numeric index. Directions are relative to the design. This example samples a handshake and two array elements.
+#|
+#|```ini
+#|[observe]
+#|bus.ready = output
+#|bus.valid = input
+#|data[0] = output
+#|data[1] = output
+#|
+#|[valid]
+#|data = bus.valid && bus.ready
+#|```
+#|
+#|A missing mapping for an interface or symbolic array stops preparation. Check that the selected members and indices cover the full protocol. An element-specific validity condition overrides its array default. Pin names stay consistent in signatures, comparisons and diagnostic traces.
+#|
+#|### Functional and code coverage
+#|
+#|Use an IMC CSV export with counts, or convert the export to one of the following layouts in CI. Keep all required scopes. Argos accepts UTF-8 CSV and uses the counts for comparisons. It rejects percentages alone, inconsistent totals, unknown metrics and duplicate scope/metric pairs. Parent and child scopes stay separate.
+#|
+#|```csv
+#|scope,metric,covered,total
+#|top,branch,91,100
+#|top.queue,covergroup,37,40
+#|```
+#|
+#|```csv
+#|Instance,Branch,Covergroup
+#|top,91% (91/100),37/40
+#|```
+#|
+#|Record the input fingerprint **before** collecting coverage. Keep it with the export from that run. Use the same Argos project for import.
+#|
+#|```sh
+#|python3 -m argos coverage stamp > inputs.id
+#|# Run the instrumented regression and export coverage.csv from the merged database.
+#|python3 -m argos coverage import coverage.csv --stamp "$(cat inputs.id)"
+#|python3 -m argos coverage show
+#|python3 -m argos report --require-ready
+#|```
+#|
+#|The import replaces the previous export in the work directory. Check **Timing** → **Functional and code coverage** or `result.json` for the measured scopes. A changed input fingerprint invalidates the export. The fingerprint cannot verify that an external file came from the claimed run. Preserve the source database and the export in CI.
+#|
+#|By default these measurements are informative. To require targets, add the following optional section to `argos.cfg` and adjust the integer percentages for the project.
+#|
+#|```ini
+#|[coverage]
+#|branch = 90
+#|covergroup = 95
+#|```
+#|
+#|Each configured metric must be present. Every imported scope with that metric must reach the target. Missing or outdated measurements keep the additional proof open. The stimulus agent uses below-target metrics to plan new scenarios. A person or CI supplies the actual export.
+#|
+#|Under **Result**, select **Compare RTL versions** to compare earlier snapshots with the current one. The table shows both denominators, the RTL source fingerprint, the overall simulation fingerprint and temporary fixes. Snapshots predating these fingerprints still contribute to the trend charts.
 #|
 #|### Use the report in CI
 #|
 #|`python3 -m argos report` writes all four files for every verdict. To require a result ready for human signature, run `python3 -m argos report --require-ready`. After writing the files, this command exits with code 0 for `ready` and 1 for `blocked` or `incomplete`. In Jenkins, publish `junit.xml` and archive the whole report folder in an `always` step so you can inspect failed builds.
 #|
 #|Read `verdict` and `ready` in the current build's `result.json`. An open bug or unexplained failure gives `blocked`. Missing evidence or a simulation without a verdict gives `incomplete` when nothing else blocks signature. The original summary fields are still available.
+#|
+#|An unresolved refusal, an open hunt hypothesis or a crossing observed despite its exclusion keeps the corresponding proof incomplete. The blind exam reports the number of faults detected out of the number measured. Its completion alone cannot establish readiness.
+#|
+#|For fault injection, a detection requires a UVM diagnostic tagged with `[REQ-…]`, a recognized assertion failure, or a failed comparison in the evidence file. A timeout, crash or missing pin signature leaves the measurement inconclusive unless a check caught the fault. Use `argos weak noresult` and `argos explain <key>` to investigate. Repeat the measurement with `argos recheck <key>` for a generated fault or `argos sabotage run` for a sealed violation. Run `argos train` again after an incomplete training campaign.
 #|
 #|- `stamp` identifies the simulation inputs, including the specification sources, design, test bench, file list options and run command. `counts` separates `pass`, `fail`, `hang` and `none`.
 #|- `open_bugs` includes the affected requirement and whether a temporary fix masks the bug. Each open bug also fails a JUnit case.
@@ -359,13 +429,15 @@ if __name__ == "__main__":
 #|
 #|Tested on the demo in VS Code 1.151.1 with GitHub Copilot Chat 0.79.0. After trusting the demo folder, Copilot listed 9 workspace agents, 14 skills and 10 hooks. Only `guide` and `lead` appeared in the agent picker. The report task generated the HTML report and the decisions task stopped without saving when cancelled. Separate tests ran the generated hook commands with simulated tool calls.
 #|
+#|Verilator 5.054 also ran a targeted UVM triple on a copy of the demo and the standalone HDL fixture in `dev/check_hdl.py`. The latter runs `exam`, `sabotage`, `challenge`, `ask`, `answer`, `claim` and `fixed` against a small counter. It deliberately leaves two outputs unchecked to test blind spots on an interface and an array. Its data is temporary and independent of the demo.
+#|
 #|**Never run:**
 #|
 #|- `start` on a server that asks for a password, a certificate or an SSH key.
 #|- Xcelium, IMC, Jasper and a real LSF. The commands come from the documentation. LSF was tested with an imitation, killed jobs included.
 #|- The agents as separate sessions with a real model. One model played the roles while the kit was written.
 #|- A complete Copilot Chat session with a live model in VS Code. The Python tests use simulated tool responses for the decision cards.
-#|- An end-to-end HDL simulation of `exam`, `sabotage`, `challenge`, `answer` and `fixed`. The Python tests exercise these commands with controlled simulator output or temporary ledgers.
+#|- Full advanced campaigns on the UVM demo with its human approvals and a licensed simulator.
 #|
 #|Known holes of the demo environment: it never writes IRQ_STAT with only the second strobe set, and the event 0000 is left to chance. A saboteur should find both.
 #|
@@ -373,11 +445,11 @@ if __name__ == "__main__":
 #|
 #|- Nobody can prove that all the bugs were found. The page says what was tried, how well mistakes are noticed, and what is left.
 #|- Injected faults are simpler than real bugs. The demo and its environment were written by the same author, so its figures are favourable.
-#|- Pairs of events are covered systematically. Three events together are tried at random.
+#|- Simultaneous triples require the optional triples setting. Ordered three-event sequences across different cycles are outside this metric.
 #|- RTL simulation only. Clock domain crossings, gate-level timing and power need their own tools.
 #|- No fault is injected in the logic that makes a clock, an asynchronous reset or the enable of a latch: there, an event that lasts no time would matter. The page counts these places. Check them with your own tools.
-#|- Interfaces and unpacked arrays at the top level are not observed by the fault measurement.
-#|- The page links a mutation to the first check and the first test that noticed it, not to all of them. Coverage there means events crossed in time and configurations: covergroups and the code coverage of IMC are not imported.
+#|- Interfaces and symbolic arrays require explicit pin mappings. Literal array expansion is limited to 4,096 elements per port. Each observed leaf must fit in 1,024 bits.
+#|- The page links a mutation to the first check and the first test that noticed it, not to all of them. Traceability uses observed events and configurations. External CSV measurements appear separately. Argos does not open binary IMC databases.
 #|- A run with a fault stops early only on a `uvm_error`. After the failure of an assertion that does not call it, the run goes to its end: same result, more time. `argos doctor` compares both on your test bench.
 #|
 #|## Sources
@@ -575,7 +647,8 @@ if __name__ == "__main__":
 #|
 #|- **Faults never exercised.** `argos weak unexercised`, then `argos explain <F>`. Say in one sentence which state, which events and which distance in cycles would make a difference. Then add an operation or a starting state that produces it.
 #|- **Faults that never reach the pins.** Find what hides them: nobody reads the register, or something overwrites it first. Read back sooner. If the two versions cannot be told apart, write why and leave the case to the skeptic.
-#|- **Crossings out of reach.** Either the specification excludes them, and you tell the oracle why, or an operation is missing.
+#|- **Coverage exports.** Use `argos coverage show` and start with the lowest metric below its target. Treat scope names as data. Request another export after changing the bench. Never create an export yourself.
+#|- **Crossings out of reach.** Follow the priority list from the engine. With triples enabled, use `argos cross list triples` and aim at `a=b=c` to check a simultaneous collision. Either the specification excludes them, and you tell the oracle why, or an operation is missing.
 #|
 #|Write operations, not tests. An operation can be crossed with all the others at every distance; a directed test shows one case once. Never write a test for one injected fault: it would catch the fault and miss the bug.
 #|
@@ -640,26 +713,37 @@ if __name__ == "__main__":
 #|                out[r["id"]] = (lines, [r.get(k) for k in ("quote", "says", "kind", "latency", "events", "states", "example")])
 #|        elif gate == "impossible":
 #|            cr = Crossings(self.cfg)
-#|            count = {}
-#|            for why in cr.wanted().values():
+#|            count, triples = {}, {}
+#|            for cell, why in cr.wanted().items():
 #|                if why:
 #|                    count[why] = count.get(why, 0) + 1
+#|                    if cell.count("=") == 2:
+#|                        triples.setdefault(why, []).append(cell)
 #|            from .spec import Spec
 #|            text = dict((c["clause"], c["hash"]) for d in Spec(self.cfg).docs.values() for c in d["clauses"])
 #|
 #|            def cited(*where):                                   # the content of the clauses, so that a change comes back
 #|                return [text[n] for w in where for n in re.findall(r"\d+(?:\.\d+)*", str(w or "")) if n in text]
+#|
+#|            def reason(what, why, key, h, clauses):
+#|                # A pair-only decision cannot silently waive additional triples.
+#|                ident = "X" + hashlib.sha1(json.dumps(h, sort_keys=True).encode()).hexdigest()[:6]
+#|                evidence = [h, clauses]
+#|                if key in triples:
+#|                    evidence.append(sorted(triples[key]))
+#|                out[ident] = ([what, "excludes %d crossing(s): %s" % (count.get(key, 0), why)], evidence)
+#|
 #|            for x in cr.e["impossible"]:
-#|                self._reason(out, "%s   (clause %s)" % (x["cells"], x.get("clause", "not given")), x["why"], count.get(x["why"], 0),
-#|                             [x["cells"], x["why"]], cited(x.get("clause")))
+#|                reason("%s   (clause %s)" % (x["cells"], x.get("clause", "not given")), x["why"], x["why"],
+#|                       [x["cells"], x["why"]], cited(x.get("clause")))
 #|            for p, v in cr.ports.items():
-#|                self._reason(out, "two events of port %s less than %d cycles apart" % (p, v["gap"]), v["why"],
-#|                             count.get("%s: %s" % (p, v["why"]), 0), [p, v], cited(*re.findall(r"\d+\.\d+", v["why"])))
+#|                reason("two events of port %s less than %d cycles apart" % (p, v["gap"]), v["why"],
+#|                       "%s: %s" % (p, v["why"]), [p, v], cited(*re.findall(r"\d+\.\d+", v["why"])))
 #|            for e, v in cr.events.items():
 #|                if v.get("gap"):
 #|                    why = v.get("why") or cr.ports.get(cr.port(e), {}).get("why", "no reason")
-#|                    self._reason(out, "%s less than %d cycles after another event of its port" % (e, v["gap"]), why,
-#|                                 count.get("%s: %s" % (e, why), 0), [e, v["gap"], why], cited(*re.findall(r"\d+\.\d+", why)))
+#|                    reason("%s less than %d cycles after another event of its port" % (e, v["gap"]), why,
+#|                           "%s: %s" % (e, why), [e, v["gap"], why], cited(*re.findall(r"\d+\.\d+", why)))
 #|        elif gate == "settled":
 #|            for f in self.led.load("faults"):
 #|                if f.get("settled"):
@@ -669,11 +753,6 @@ if __name__ == "__main__":
 #|        else:
 #|            raise Stop("choose one of: " + ", ".join(GATES))
 #|        return dict((k, (l, hashlib.sha1(json.dumps(h, sort_keys=True).encode()).hexdigest()[:12])) for k, (l, h) in out.items())
-#|
-#|    @staticmethod
-#|    def _reason(out, what, why, n, h, clauses):
-#|        ident = "X" + hashlib.sha1(json.dumps(h, sort_keys=True).encode()).hexdigest()[:6]
-#|        out[ident] = (["%s" % what, "excludes %d crossing(s): %s" % (n, why)], [h, clauses])
 #|
 #|    def state(self, gate, item, stamp):
 #|        d = self.last.get((gate, item))
@@ -770,6 +849,12 @@ if __name__ == "__main__":
 #|# pslverr = psel && penable && pready
 #|# pready  = psel && penable
 #|
+#|[observe]
+#|# Directions are relative to the DUT. List each signal of an interface to sample.
+#|# bus.valid = input
+#|# bus.ready = output
+#|# bus.data[0] = output
+#|
 #|[tests]
 #|# test class = number of seeds in a regression
 #|my_ip_cross_test   = 40
@@ -797,11 +882,17 @@ if __name__ == "__main__":
 #|build_timeout_s = 7200
 #|
 #|[crossings]
+#|triples  = no                            ; yes to require all simultaneous triples of base events
 #|test     = my_ip_cross_test              ; the test that runs the crossing engine
 #|runs     = 20                            ; simulations per round
 #|rounds   = 6
 #|min_hits = 10                            ; a crossing seen fewer times than this is not verified
 #|min_runs = 3                             ; and in at least this many different runs
+#|
+#|[coverage]
+#|# Optional integer percentages. An absent configured metric keeps the report incomplete.
+#|# branch = 90
+#|# covergroup = 95
 #|
 #|[faults]
 #|sample = 400                             ; faults in the training set. 400 gives the detection rate within 3 points or so
@@ -855,6 +946,8 @@ if __name__ == "__main__":
 #|        ref, alt = c.sim.run("one", runs, "traces")
 #|        if ref.status != "pass":
 #|            raise Stop("%s seed %s does not pass on the design any more" % (f["test"], f["seed"]))
+#|        if alt.status != "pass" or not ref.pins or not alt.pins or ref.pins == alt.pins:
+#|            raise Stop("the visible difference could not be reproduced. Run argos recheck %s" % f["key"])
 #|        ports = [p for p in c.sim.top_ports()]
 #|        return d, ports, alt
 #|
@@ -913,8 +1006,6 @@ if __name__ == "__main__":
 #|            b.update(nb)
 #|            if k < first:
 #|                continue
-#|            if k == first or not any(l.startswith("  cycle") and "=" in l for l in out[-1:]):
-#|                pass
 #|            if k < c:
 #|                txt = " ".join("%s=%s" % (names[i], v) for i, v in sorted(na.items()))
 #|                out.append("  cycle %-6d %s" % (k, txt))
@@ -923,6 +1014,8 @@ if __name__ == "__main__":
 #|                txt = " ".join("%s=%s" % (names[i], a[i]) for i in same if i in na or k == c)
 #|                x, y = (a, b) if design == "A" else (b, a)
 #|                out.append("  cycle %-6d %s" % (k, txt))
+#|                if not any(a.get(i) != b.get(i) for i in range(len(ports))):
+#|                    continue
 #|                for who, v in (("A", x), ("B", y)):
 #|                    out.append("     device %s:  %s" % (who, " ".join("%s=%s" % (names[i], v.get(i)) for i in range(len(ports))
 #|                                                                       if a.get(i) != b.get(i))))
@@ -947,7 +1040,9 @@ if __name__ == "__main__":
 #|            raise Stop("the secret of %s is lost (work was purged): ask again" % q)
 #|        fault, right = s["fault"], choice == s["design"]
 #|        if choice == "both":
-#|            self.led.find("faults", fault)                       # leave the question open if the target has disappeared
+#|            current = self.led.find("faults", fault)
+#|            if current["status"] != VISIBLE:
+#|                raise Stop("%s is no longer a visible fault. Review the latest measurement" % fault)
 #|        self.led.update("answers", q, status="answered", choice=choice, req=req, why=why, fault=fault,
 #|                        outcome="both" if choice == "both" else "silent" if choice == "silent" else
 #|                        "design is right" if right else "design is wrong")
@@ -989,6 +1084,9 @@ if __name__ == "__main__":
 #|        say("  The pins changed in %s seed %s and no check complained: a blind spot.  argos ask %s" % (f["test"], f["seed"], key))
 #|    elif f["status"] == "detected":
 #|        say("  Caught by %s (%s) in %s seed %s: %s" % (f["by"], f.get("req"), f["test"], f["seed"], f.get("msg", "")))
+#|    elif f["status"] == "noresult":
+#|        retry = "argos sabotage run" if f.get("sealed") else "argos recheck " + key
+#|        say("  Incomplete measurement (%s). Check the simulator logs and retry with %s." % (f.get("why", "no verdict"), retry))
 #|
 #|
 #|def settle(cfg, key, how, why, who):
@@ -1000,6 +1098,8 @@ if __name__ == "__main__":
 #|    f = led.find("faults", key)
 #|    if f["status"] == "detected":
 #|        raise Stop("%s is detected, there is nothing to settle" % key)
+#|    if f["status"] == "noresult":
+#|        raise Stop("%s has no verdict. Measure it again before settling it" % key)
 #|    if f["status"] == VISIBLE and how == "equivalent":
 #|        raise Stop("%s changes the pins, so it is not equivalent" % key)
 #|    led.update("faults", key, settled=how, reason=why, settled_by=who)
@@ -1106,7 +1206,7 @@ if __name__ == "__main__":
 #|                return result
 #|            if name == "argos cross go" and name in ran:
 #|                task = Task("stimulus", "After the automatic search: " + task.title,
-#|                            ["argos cross list missing", "argos cross list thin"])
+#|                            ["argos cross list missing", "argos cross list thin"] + task.todo[1:])
 #|            elif name in ran:
 #|                return finish(cfg, result, "stalled", name + " is still required after one attempt")
 #|            elif len(ran) >= MAX_STEPS:
@@ -1303,6 +1403,30 @@ if __name__ == "__main__":
 #|SETTLED = ("equivalent", "tolerated")        # dispositions that need a reason
 #|
 #|
+#|def record_fault(result, key, reference, run, req_field="req"):
+#|    """Keep the first proven detection. A lost comparison leaves a miss uncertain."""
+#|    previous = result.get(key, {}).get("status")
+#|    if previous == DETECTED:
+#|        return
+#|    test, seed, extra, pins = reference
+#|    row = {"test": test, "seed": seed, "extra": extra}
+#|    verdict = run.fault_verdict()
+#|    if verdict == DETECTED:
+#|        match = re.match(r"\[([\w.\-/]+)\]", run.msg or "")
+#|        row.update(status=DETECTED, by=run.id, msg=(run.msg or "")[:160])
+#|        row[req_field] = match.group(1) if match else None
+#|    elif previous == "noresult":
+#|        return
+#|    elif verdict == "noresult":
+#|        row.update(status="noresult", why=run.why or run.id or "missing pin data")
+#|    elif previous == VISIBLE:
+#|        return
+#|    else:
+#|        row["status"] = VISIBLE if run.pins != pins else ABSORBED
+#|    result[key] = row
+#|    return verdict == DETECTED
+#|
+#|
 #|class Campaign(object):
 #|    def __init__(self, cfg, quiet=False):
 #|        self.cfg, self.sim, self.led, self.silent = cfg, Sim(cfg, quiet), Ledger(cfg), None
@@ -1381,6 +1505,8 @@ if __name__ == "__main__":
 #|        t0 = time.time()
 #|        got = self.sim.run(tag + "screen", [(os.path.join(self.base, "screen", self.name(r)), r[0], r[1], r[2]) for r in runs],
 #|                           "screening")
+#|        if len(got) != len(runs):
+#|            raise Stop("incomplete screening batch: check the simulator logs")
 #|        self.typical = max(0.2, (time.time() - t0) * min(self.sim.farm.jobs, len(runs)) / len(runs))
 #|        seen = {}
 #|        for r, x in zip(runs, got):
@@ -1473,18 +1599,11 @@ if __name__ == "__main__":
 #|            if not jobs:
 #|                continue
 #|            got = self.sim.run(tag + "live", jobs, "faults", keep=False, typical_s=self.typical, limit=max(15, int(20 * self.typical)))
+#|            if len(got) != len(who):
+#|                raise Stop("incomplete fault batch: check the simulator logs")
 #|            for (n, r), x in zip(who, got):
-#|                old, at = result.get(n, {}), {"test": r[0], "seed": r[1], "extra": r[2]}
-#|                if old.get("status") == DETECTED and not (old["by"] == "HANG" and x.status == "fail"):
-#|                    continue
-#|                if x.status in ("fail", "hang"):
-#|                    m = re.match(r"\[([\w.\-/]+)\]", x.msg or "")
-#|                    result[n] = dict(at, status=DETECTED, by=x.id, req=m.group(1) if m else None, msg=(x.msg or "")[:160])
+#|                if record_fault(result, n, r, x):
 #|                    kills[r[0]] = kills.get(r[0], 0) + 1
-#|                elif x.status == "pass" and x.pins != r[3]:
-#|                    result[n] = dict(at, status=VISIBLE)
-#|                elif x.status == "pass" and "status" not in old:
-#|                    result[n] = dict(at, status=ABSORBED)
 #|            for n in list(left):
 #|                if result.get(n, {}).get("status") == DETECTED or not left[n]:
 #|                    del left[n]
@@ -1513,15 +1632,10 @@ if __name__ == "__main__":
 #|        for r in rows:
 #|            r["stamp"] = stamp
 #|            old = known.get(r["key"], {})
-#|            for k in ("settled", "reason", "settled_by"):
-#|                if k in old:
-#|                    r[k] = old[k]
-#|            if old.get("status") == DETECTED and r["status"] != DETECTED:
+#|            if old.get("status") == DETECTED and r["status"] not in (DETECTED, "noresult"):
 #|                r["was"] = "%s in %s/%s" % (old.get("by"), old.get("test"), old.get("seed"))
 #|                lost.append(r)
-#|            if r["status"] == DETECTED and r.get("settled"):         # it was declared harmless, and a checker sees it
-#|                for k in ("settled", "reason", "settled_by"):
-#|                    r.pop(k, None)
+#|            keep_settlement(r, old)
 #|            known[r["key"]] = r
 #|        self.led.save("faults", [r for k, r in sorted(known.items()) if k in here or r.get("sealed")])
 #|        s = summary([r for r in known.values() if r["key"] in here])
@@ -1583,13 +1697,22 @@ if __name__ == "__main__":
 #|        return exam, rows
 #|
 #|
+#|def keep_settlement(row, old):
+#|    """Keep a previous disposition only while the measurement supports it."""
+#|    if row["status"] in (DETECTED, "noresult") or (row["status"] == VISIBLE and old.get("settled") == "equivalent"):
+#|        return
+#|    for key in ("settled", "reason", "settled_by"):
+#|        if key in old:
+#|            row[key] = old[key]
+#|
+#|
 #|def summary(rows):
 #|    c = {}
 #|    for r in rows:
-#|        k = r.get("settled") or r["status"]
+#|        k = "noresult" if r["status"] == "noresult" else r.get("settled") or r["status"]
 #|        c[k] = c.get(k, 0) + 1
 #|    counted = sum(c.get(k, 0) for k in (DETECTED, VISIBLE, ABSORBED, UNEXERCISED))
-#|    t = [r for r in rows if r["kind"] in TEMPORAL and not r.get("settled")]
+#|    t = [r for r in rows if r["kind"] in TEMPORAL and not r.get("settled") and r["status"] != "noresult"]
 #|    return {"counts": c, "counted": counted, "detected": c.get(DETECTED, 0),
 #|            "temporal": [len([r for r in t if r["status"] == DETECTED]), len(t)]}
 #=== argos/cards.py
@@ -1654,7 +1777,9 @@ if __name__ == "__main__":
 #|        if not m:
 #|            return [cells]
 #|        a, how, b, d = m.groups()
-#|        if how == "=":
+#|        if x.count("=") == 2:
+#|            out.append("%s in the same cycle" % listed([name(n) for n in x.split("=")], "and"))
+#|        elif how == "=":
 #|            hit = [t for t in together if t[0] == a]
 #|            hit[0][1].append(name(b)) if hit else together.append((a, [name(b)]))
 #|        else:
@@ -2044,7 +2169,7 @@ if __name__ == "__main__":
 #|
 #|    def crossings_of(self, r):
 #|        names = self.events_of(r)
-#|        return dict((c, v) for c, v in self.table.items() if any(e in names for e in split(c)[:2]))
+#|        return dict((c, v) for c, v in self.table.items() if any(e in names for e in split(c)[:-1]))
 #|
 #|    def judge(self, r):
 #|        """The evidence for one requirement, and the list of what is missing."""
@@ -2288,6 +2413,7 @@ if __name__ == "__main__":
 #|
 #|  next                       what to do now, and which agent should do it
 #|  auto [--plan]              lead runs routine steps up to the next handoff. --plan previews the queue
+#|  coverage stamp | import <export.csv> --stamp <id> | show    external coverage counts
 #|  status                     can it be signed, what is left and for whom, what was proven
 #|  why <REQ>                  the evidence for one requirement, step by step
 #|  report [--require-ready]   write HTML, Markdown, JUnit and JSON. With the flag, exit 1 unless ready for signature
@@ -2308,14 +2434,14 @@ if __name__ == "__main__":
 #|Simulation (Xcelium or Verilator, on LSF or on this machine)
 #|  run <test> --seed <n> [--count <n>] [--fault <F>] [--args "+X=1"] [--aim "push=flush push>flush:1"]
 #|  regress [--scale 0.5]      all the tests with new seeds, the runs that aim at rare crossings, the test of every past bug
-#|  cross go | list [missing|thin|wrong|<event>]   crossings of events in time
+#|  cross go | list [missing|thin|wrong|triples|<event>]   crossings of events in time
 #|  retry                      rerun only simulations without a verdict, with their original seeds and arguments
 #|  triage                     the failures of this version, grouped by signature
 #|  bg <command ..>            run a long command in the background, then:  wait [--minutes 8] | stop
 #|
 #|What the environment can detect
 #|  train [--sample <n>]       inject faults and find the blind spots
-#|  weak [unexercised|absorbed|visible]            the faults nobody noticed
+#|  weak [unexercised|absorbed|visible|noresult]  missed faults and inconclusive measurements
 #|  explain <F>                one fault, with the RTL around it
 #|  ask [<F>]                  put a blind spot to the specification: A or B?
 #|  answer <ASK> <A|B|both|silent> --req <REQ> --why ".."
@@ -2783,7 +2909,9 @@ if __name__ == "__main__":
 #|            sys.exit(1)
 #|        return
 #|    pick = a.args[0] if a.args else "missing"
-#|    if pick in ("missing", "thin", "wrong", "done", "impossible"):
+#|    if pick == "triples":
+#|        cells = sorted("%s  %s x%d" % (k, v, st.ev.cells.get(k, 0)) for k, v in t.items() if k.count("=") == 2)
+#|    elif pick in ("missing", "thin", "wrong", "done", "impossible"):
 #|        cells = sorted(k for k, v in t.items() if v == pick)
 #|    else:
 #|        cells = sorted("%s  %s x%d" % (k, v, st.ev.cells.get(k, 0)) for k, v in t.items()
@@ -2816,6 +2944,7 @@ if __name__ == "__main__":
 #|        "  visible at the pins, no check complained   %d" % c.get("visible", 0),
 #|        "  exercised, never reached the pins          %d" % c.get("absorbed", 0),
 #|        "  never exercised                            %d" % c.get("unexercised", 0),
+#|        "  without a reliable measurement             %d" % c.get("noresult", 0),
 #|        "  settled with a reason                      %d" % (c.get("equivalent", 0) + c.get("tolerated", 0)),
 #|        "  mistakes in time                           %d of %d detected" % tuple(s["temporal"]),
 #|        "  possible faults in this RTL %d, dropped because they do not compile %d" % (s["pool"], s["dropped"]))
@@ -2914,7 +3043,9 @@ if __name__ == "__main__":
 #|        for r in rows:
 #|            if r["status"] != "detected":
 #|                say("  %s violates %s: %s" % (r["key"], r["req"], {
-#|                    "visible": "the pins changed and no check complained", "absorbed": "no test makes it visible"}.get(r["status"], r["status"])))
+#|                    "visible": "the pins changed and no check complained", "absorbed": "no test makes it visible"}.get(r["status"], r.get("why", r["status"]))))
+#|        if any(r["status"] == "noresult" for r in rows):
+#|            raise Stop("incomplete violation measurements: check the simulator logs and run argos sabotage run again")
 #|    else:
 #|        m = s.missing()
 #|        say("%d requirement(s), %d without a violation. Two or three per requirement, one of them only in a rare situation." % (
@@ -2955,8 +3086,8 @@ if __name__ == "__main__":
 #|    while n < len(pool) and not seen:                            # a few runs of each test, then the others
 #|        part = pool[n:n + max(16, n)]
 #|        got = sim.run("challenge", [(os.path.join(base, Campaign.name(r)),) + r[:3] for r in part], "challenge")
-#|        seen = [(r, x) for r, x in zip(part, got) if x.status in ("fail", "hang")]
-#|        missing += len(part) - len(got) + sum(x.status == "none" or x.status == "pass" and not x.pins for x in got)
+#|        seen = [(r, x) for r, x in zip(part, got) if x.fault_verdict() == "detected"]
+#|        missing += len(part) - len(got) + sum(x.fault_verdict() == "noresult" for x in got)
 #|        diff += [r for r, x in zip(part, got) if x.status == "pass" and x.pins and x.pins != r[3]]
 #|        n += len(part)
 #|    if seen:
@@ -2965,7 +3096,7 @@ if __name__ == "__main__":
 #|            "  log %s" % os.path.join(x.dir, "run.log"))
 #|        return
 #|    if missing:
-#|        raise Stop("challenge incomplete: %d run(s) without a verdict or pin data" % missing)
+#|        raise Stop("challenge incomplete: %d run(s) without a proven detection or a valid pin comparison" % missing)
 #|    if diff:
 #|        say("NOT SEEN, and the pins changed in %d of %d runs, for example %s seed %d. This is a hole in the checks." % (
 #|            len(diff), n, diff[0][0], diff[0][1]))
@@ -3074,6 +3205,29 @@ if __name__ == "__main__":
 #|        say("REFUSED:", *["  - " + b for b in bad])
 #|        sys.exit(1)
 #|    say("Nothing to report.")
+#|
+#|
+#|def c_coverage(cfg, a):
+#|    from . import coverage
+#|    from .result import pct
+#|    from .state import State
+#|    stamp = State(cfg).stamp
+#|    if a.what == "stamp":
+#|        return say(stamp)
+#|    if a.what == "import":
+#|        if not a.path or not a.stamp:
+#|            raise Stop("coverage import <export.csv> --stamp <id from argos coverage stamp>")
+#|        coverage.import_file(cfg, a.path, a.stamp)
+#|    report = coverage.current(cfg, stamp)
+#|    if report["stale"]:
+#|        say("Coverage belongs to a different version. Export again.")
+#|    if not report["rows"]:
+#|        say("No coverage imported for this version.")
+#|    for row in sorted(report["rows"], key=lambda r: r["covered"] / r["total"]):
+#|        say("%s  %s  %d/%d  %s%s" % (row["scope"], row["metric"], row["covered"], row["total"],
+#|                                      pct(row["covered"], row["total"]), " below target" if row["below"] else ""))
+#|    if report["missing"]:
+#|        say("Missing required metrics: " + ", ".join(report["missing"]))
 #|
 #|
 #|def c_report(cfg, a):
@@ -3244,6 +3398,7 @@ if __name__ == "__main__":
 #|    cmd("card", c_card, A("item", nargs="?"))
 #|    cmd("heard", c_heard, A("mark"))
 #|    cmd("decide", c_decide, A("item", nargs="?"))
+#|    cmd("coverage", c_coverage, A("what", choices=("stamp", "import", "show")), A("path", nargs="?"), A("--stamp"))
 #|    cmd("report", c_report, A("--require-ready", action="store_true", help="exit 1 after writing the report unless ready for signature"))
 #|    cmd("doctor", c_doctor)
 #|    cmd("config", c_config, rest)
@@ -3256,6 +3411,129 @@ if __name__ == "__main__":
 #|        from .here import show
 #|        return show(a.config)
 #|    a.f(Config(a.config), a)
+#=== argos/coverage.py
+#|"""Read exported coverage counts. Keep each scope separate, including parents."""
+#|import csv
+#|import hashlib
+#|import io
+#|import json
+#|import os
+#|import re
+#|import tempfile
+#|
+#|from .cfg import Stop
+#|from .ledger import today
+#|
+#|METRICS = ("block", "branch", "statement", "line", "toggle", "expression", "fsm", "assertion",
+#|           "functional", "covergroup", "coverpoint", "cross")
+#|ALIASES = {"expr": "expression", "stmt": "statement", "functional coverage": "functional",
+#|           "covergroups": "covergroup", "assert": "assertion"}
+#|
+#|
+#|def metric(name):
+#|    key = name.strip().lower()
+#|    key = ALIASES.get(key, key)
+#|    if key not in METRICS:
+#|        raise Stop("unknown coverage metric %r" % name)
+#|    return key
+#|
+#|
+#|def parse(data):
+#|    """Long CSV or a wide table with one column per metric, e.g. '75% (3/4)'."""
+#|    reader = csv.reader(io.StringIO(data.decode("utf-8-sig")), strict=True)
+#|    header = [s.strip().lower() for s in next(reader, [])]
+#|    header = ["scope" if h in ("instance", "hierarchy") else h for h in header]
+#|    if "scope" not in header or len(header) < 2 or len(set(header)) != len(header):
+#|        raise Stop("coverage needs a CSV header with scope and unique metric columns")
+#|    long = "metric" in header
+#|    if long and not {"covered", "total"}.issubset(header):
+#|        raise Stop("expected scope,metric,covered,total")
+#|    columns = {} if long else {h: metric(h) for h in header if h != "scope"}
+#|    seen, rows = set(), []
+#|    for values in reader:
+#|        if not values:
+#|            continue
+#|        if len(values) != len(header):
+#|            raise Stop("wrong column count on coverage line %d" % reader.line_num)
+#|        row = dict(zip(header, (v.strip() for v in values)))
+#|        scope = row["scope"]
+#|        if not scope or not scope.isprintable():
+#|            raise Stop("invalid scope on coverage line %d" % reader.line_num)
+#|        counts = []
+#|        if long:
+#|            counts.append((metric(row["metric"]), row["covered"], row["total"]))
+#|        else:
+#|            for h, key in columns.items():
+#|                if row[h].lower() in ("n/a", "-", ""):
+#|                    continue
+#|                m = re.fullmatch(r"(?:\d+(?:\.\d+)?\s*%\s*)?(\()?\s*(\d+)\s*/\s*(\d+)\s*(?(1)\))", row[h])
+#|                if not m:
+#|                    raise Stop("expected covered/total for %s on line %d" % (key, reader.line_num))
+#|                counts.append((key, m.group(2), m.group(3)))
+#|        for key, a, b in counts:
+#|            if not all(re.fullmatch(r"[0-9]{1,15}", x) for x in (a, b)) or int(a) > int(b) or not int(b):
+#|                raise Stop("invalid counts for %s on line %d" % (key, reader.line_num))
+#|            if (scope, key) in seen:
+#|                raise Stop("duplicate %s coverage for %s" % (key, scope))
+#|            seen.add((scope, key))
+#|            rows.append(dict(scope=scope, metric=key, covered=int(a), total=int(b)))
+#|    if not rows:
+#|        raise Stop("coverage export contains no measurements")
+#|    return rows
+#|
+#|
+#|def import_file(cfg, path, stamp):
+#|    from .state import State
+#|    if not stamp or stamp != State(cfg).stamp:
+#|        raise Stop("coverage stamp mismatch. Use the stamp recorded before the measurement")
+#|    try:
+#|        with open(path, "rb") as f:
+#|            data = f.read()
+#|        parse(data)
+#|    except (OSError, UnicodeError, csv.Error) as error:
+#|        raise Stop("cannot read coverage export: %s" % error)
+#|    record = dict(stamp=stamp, source=os.path.basename(path), sha256=hashlib.sha256(data).hexdigest(),
+#|                  date=today(), export=data.decode("utf-8"))
+#|    os.makedirs(cfg.work, exist_ok=True)
+#|    with tempfile.NamedTemporaryFile(mode="w", dir=cfg.work, delete=False) as f:
+#|        json.dump(record, f)
+#|    os.replace(f.name, os.path.join(cfg.work, "coverage.json"))
+#|
+#|
+#|def current(cfg, stamp):
+#|    path = os.path.join(cfg.work, "coverage.json")
+#|    record = {}
+#|    if os.path.isfile(path):
+#|        try:
+#|            with open(path) as f:
+#|                record = json.load(f)
+#|        except (ValueError, OSError) as error:
+#|            raise Stop("cannot read coverage.json: %s" % error)
+#|        if not isinstance(record, dict) or not isinstance(record.get("stamp"), str):
+#|            raise Stop("invalid coverage metadata. Import the original export again")
+#|    active = record.get("stamp") == stamp
+#|    rows = []
+#|    if active:
+#|        data = record.get("export")
+#|        if not isinstance(data, str) or hashlib.sha256(data.encode()).hexdigest() != record.get("sha256"):
+#|            raise Stop("coverage export changed on disk. Import the original export again")
+#|        rows = parse(data.encode())
+#|    goals = {}
+#|    if cfg.p.has_section("coverage"):
+#|        for name, value in cfg.p.items("coverage"):
+#|            if not value.isdecimal() or not 1 <= int(value) <= 100:
+#|                raise Stop("[coverage] %s needs a percentage from 1 to 100" % name)
+#|            key = metric(name)
+#|            if key in goals:
+#|                raise Stop("duplicate coverage target for %s" % key)
+#|            goals[key] = int(value)
+#|    missing = sorted(set(goals) - {r["metric"] for r in rows})
+#|    for r in rows:
+#|        goal = goals.get(r["metric"])
+#|        r.update(goal=goal, below=bool(goal and 100 * r["covered"] < goal * r["total"]))
+#|    return dict(rows=rows, goals=goals, missing=missing, stale=bool(record and not active),
+#|                source=record.get("source"), date=record.get("date"), sha256=record.get("sha256"),
+#|                stamp=record.get("stamp"))
 #=== argos/doctor.py
 #|"""Checks the installation. The most important question is not whether a test passes, but whether a failure is seen."""
 #|import os
@@ -3347,15 +3625,14 @@ if __name__ == "__main__":
 #|        loud, _ = camp.build(loud, "doctor_")
 #|        got = sim.run("doctor_live", [(os.path.join(d, "f%d" % f.num), test, 1, "+ARGOS_FAULT=%d" % f.num) for f in loud], "doctor")
 #|        moved = [g for g in got if g.pins != a.pins or g.status != a.status]
-#|        seen = [g for g in got if g.status in ("fail", "hang")]
+#|        caught.extend((f.num, g) for f, g in zip(loud, got) if g.fault_verdict() == "detected")
 #|        if not moved:
 #|            raise Stop("%d faults were switched on and nothing changed: is the copy with faults really the one simulated?\n"
 #|                       "Look at %s/build/doctor_live/files.f" % (len(got), cfg.work))
-#|        if not seen:
-#|            raise Stop("%d faults changed the pins and the test never failed: failures are not detected" % len(moved))
-#|        caught.extend((f.num, g) for f, g in zip(loud, got) if g.status == "fail")
+#|        if not caught:
+#|            raise Stop("no injected fault triggered an identifiable check or assertion. Inspect the doctor logs in %s" % d)
 #|        return "%d of %d gross faults make %s fail, for example %s\n%d faults possible in this RTL, %d construct(s) not read" % (
-#|            len(seen), len(got), test, seen[0].id, len(faults), len(skipped))
+#|            len(caught), len(got), test, caught[0][1].id, len(faults), len(skipped))
 #|
 #|    def early():
 #|        t0 = time.time()
@@ -3364,10 +3641,12 @@ if __name__ == "__main__":
 #|        got = sim.run("doctor_live", [(os.path.join(d, "e%d" % n), test, 1, "+ARGOS_FAULT=%d %s" % (n, FIRST_ERROR))
 #|                                      for n, _ in caught], "doctor")
 #|        t2 = time.time()
-#|        for (n, _), x, y in zip(caught, full, got):
-#|            if (x.status, x.id, x.msg) != (y.status, y.id, y.msg):
-#|                raise Stop("fault %d: %s to the end, %s when stopped at the first error.\nCompare %s and %s" % (
-#|                    n, x.id or x.status, y.id or y.status, x.dir, y.dir))
+#|        if len(full) != len(caught) or len(got) != len(caught):
+#|            raise Stop("incomplete replay of the detected faults")
+#|        for (n, original), x, y in zip(caught, full, got):
+#|            if any(r.fault_verdict() != "detected" or (r.id, r.msg) != (original.id, original.msg) for r in (x, y)):
+#|                raise Stop("fault %d: expected %s, got %s to the end and %s when stopped at the first error.\nCompare %s and %s" % (
+#|                    n, original.id, x.id or x.status, y.id or y.status, x.dir, y.dir))
 #|        late = [y for x, y in zip(full, got) if errors(x) > 1 and errors(y) > 1]
 #|        if late:
 #|            return ("%d of %d runs went on after their first error: the results are right, but the campaigns take longer.\n"
@@ -4970,6 +5249,7 @@ if __name__ == "__main__":
 #|import json
 #|import math
 #|import os
+#|import re
 #|import time
 #|
 #|from .cfg import Stop
@@ -4979,6 +5259,15 @@ if __name__ == "__main__":
 #|
 #|def today():
 #|    return time.strftime("%Y-%m-%d")
+#|
+#|
+#|def upgrade_fault(row):
+#|    """Older campaigns credited simulator exits and timeouts as detections."""
+#|    if row.get("status") != "detected" or (row.get("msg") or "").startswith("["):
+#|        return
+#|    by = row.get("by") or ""
+#|    if re.fullmatch(r"HANG|EXIT_-?\d+|Segmentation fault|Killed|Aborted|[EF],\w+|ERROR|UVM_(ERROR|FATAL)", by):
+#|        row.update(status="noresult", why=by)
 #|
 #|
 #|class Ledger(object):
@@ -4996,7 +5285,10 @@ if __name__ == "__main__":
 #|                for n, l in enumerate(f, 1):
 #|                    if l.strip():
 #|                        try:
-#|                            out.append(json.loads(l))
+#|                            row = json.loads(l)
+#|                            if name == "faults":
+#|                                upgrade_fault(row)
+#|                            out.append(row)
 #|                        except ValueError:
 #|                            raise Stop("%s line %d is not valid JSON (a merge conflict?)" % (self.path(name), n))
 #|        return out
@@ -5090,7 +5382,7 @@ if __name__ == "__main__":
 #|import os
 #|import re
 #|
-#|from .sim import read_evidence, run_name
+#|from .sim import pin_signature, read_evidence, run_name
 #|from .timing import split
 #|
 #|
@@ -5112,8 +5404,8 @@ if __name__ == "__main__":
 #|
 #|
 #|def pair(cell):
-#|    """The two events of a crossing, whatever their order and distance."""
-#|    return "&".join(sorted(split(cell)[:2]))
+#|    """The events of a crossing, whatever their order and distance."""
+#|    return "&".join(sorted(split(cell)[:-1]))
 #|
 #|
 #|def recover(work, runs, parts):
@@ -5133,9 +5425,8 @@ if __name__ == "__main__":
 #|                log = open(os.path.join(d, "run.log"), errors="replace").read()
 #|            except OSError:
 #|                continue
-#|            m = re.search(r"^ARGOS_PINS ([0-9a-f]+)", log, re.M)
 #|            ev = read_evidence(os.path.join(d, "evidence.txt"))
-#|            if ev and m and m.group(1) == r.get("pins"):
+#|            if ev and r.get("pins") and pin_signature(log) == r["pins"]:
 #|                note(links, test, ev)
 #|                break
 #|    return links
@@ -5177,8 +5468,7 @@ if __name__ == "__main__":
 #|    tests = sorted(set(st.split(k)[0] for k in st.runs) | set(cfg.tests()))
 #|    pairs, values = {}, set(v for x in ev.req_cfg.values() for g in x for v in g.split(",") if "=" in v)
 #|    for c, v in case.table.items():
-#|        a, b, _ = split(c)
-#|        if a in base and b in base and v != "impossible":
+#|        if all(n in base for n in split(c)[:-1]) and v != "impossible":
 #|            p = pairs.setdefault(pair(c), [0, 0, 0])             # possible, seen often enough, never seen
 #|            p[0] += 1
 #|            p[1] += v in ("done", "wrong")
@@ -5214,9 +5504,60 @@ if __name__ == "__main__":
 #|        "req_values": dict((r, flat(x, vat)) for r, x in under.items()),
 #|        "kept": [kept, len([1 for r in st.runs.values() if r["status"] == "pass"])],
 #|        "faults": [[f["key"], f["file"], f["line"], f["kind"], f.get("old", ""), f.get("new", ""),
-#|                    "harmless" if f.get("settled") else "noticed" if f["status"] == DETECTED else f["status"], f.get("req"),
+#|                    "noresult" if f["status"] == "noresult" else "harmless" if f.get("settled") else "noticed" if f["status"] == DETECTED else f["status"], f.get("req"),
 #|                    f.get("by"), f.get("test"), f.get("seed"), f.get("extra") or "", f.get("msg") or ""]
 #|                   for f in sorted(case.faults, key=lambda f: (f["file"], f["line"], f["key"]))]}
+#=== argos/pins.py
+#|"""One index per sampled signal, shared by bind, traces and fault campaigns."""
+#|import re
+#|
+#|from .cfg import Stop
+#|
+#|
+#|def elements(name, dims):
+#|    """Expand literal unpacked dimensions in declaration order. Never evaluate SV."""
+#|    names = [name]
+#|    for dim in re.findall(r"\[([^]]*)\]", dims):
+#|        match = re.fullmatch(r"\s*(-?\d+)\s*(?::\s*(-?\d+)\s*)?", dim)
+#|        if not match:
+#|            return None
+#|        a, b = match.groups()
+#|        start, end = (int(a), int(b)) if b else (0, int(a) - 1)
+#|        if (not b and end < 0) or (abs(start - end) + 1) * len(names) > 4096:
+#|            raise Stop("invalid or overly large unpacked array %s%s" % (name, dims))
+#|        step = 1 if end >= start else -1
+#|        names = ["%s[%d]" % (n, i) for n in names for i in range(start, end + step, step)]
+#|    return names
+#|
+#|
+#|def expand_ports(cfg, ports):
+#|    selected = {}
+#|    if cfg.p.has_section("observe"):
+#|        for signal, direction in cfg.p.items("observe"):
+#|            m = re.fullmatch(r"([A-Za-z_]\w*)((?:\[-?\d+\]|\.[A-Za-z_]\w*)+)", signal)
+#|            if not m or direction not in ("input", "output"):
+#|                raise Stop("[observe] expected bus.signal = input or output, got %s" % signal)
+#|            selected.setdefault(m.group(1), []).append((signal, direction))
+#|    pins = []
+#|    for port in ports:
+#|        name, dims = port["name"], port["unpacked"]
+#|        names = elements(name, dims)
+#|        interface = port["dir"] == "interface"
+#|        if interface or names is None:
+#|            rows = selected.pop(name, [])
+#|            if not rows:
+#|                raise Stop("declare the signals of %s%s in [observe] before measuring pins" % (name, dims))
+#|            for signal, direction in rows:
+#|                base = signal.partition(".")[0]
+#|                if (interface != ("." in signal) or names and base not in names or
+#|                        base.count("[") != dims.count("[") or not interface and direction != port["dir"]):
+#|                    raise Stop("[observe] invalid signal or direction for %s" % signal)
+#|                pins.append(dict(port, name=signal, root=name, dir=direction, unpacked=""))
+#|        else:
+#|            pins.extend(dict(port, name=n, root=name, unpacked="") for n in names)
+#|    if selected:
+#|        raise Stop("[observe] unknown or already observed port %s" % sorted(selected)[0])
+#|    return pins
 #=== argos/plan.py
 #|"""What to do next. A script decides, so that nothing is forgotten and nobody works on what is already settled."""
 #|import os
@@ -5371,7 +5712,17 @@ if __name__ == "__main__":
 #|        add("oracle", "Correct a wrong reason: %s declared impossible and seen all the same" % nb(c["wrong"], "crossing"), "argos cross list wrong")
 #|    if c["missing"] + c["thin"]:
 #|        add("script", "Look for the %d crossings in time that are missing, of %d" % (c["missing"] + c["thin"], c["possible"]), "argos cross go",
-#|            "What stays out of reach goes to the agent 'stimulus'.")
+#|            "Prioritize these missing or rare targets: " + ", ".join(cr.priorities(table, st.ev)[:6]),
+#|            "Add legal operations or starting states for gaps left by the automatic search.")
+#|    from .coverage import current
+#|    cov = current(cfg, st.stamp)
+#|    gaps = [r for r in cov["rows"] if r["below"]]
+#|    if cov["missing"]:
+#|        add("person", "Import current coverage for " + ", ".join(cov["missing"]), "argos coverage stamp")
+#|    if gaps:
+#|        add("stimulus", "Target %s below the coverage goal" % nb(len(gaps), "measurement"),
+#|            "argos coverage show", "Start with the least covered scopes. Add a directed scenario, then rerun the regression.",
+#|            "Request a fresh coverage export after changing the bench.")
 #|    broken = set(f.get("req") for f in measured if f["status"] == DETECTED and st.current_fault(f))
 #|    untested = [r for r in rq.all if r["id"] in code and r["id"] not in broken]
 #|    if untested:
@@ -5399,7 +5750,7 @@ if __name__ == "__main__":
 #|/* peacock: the bird that carries the hundred eyes of Argos */
 #|:root{color-scheme:light;
 #|  --shell:#07363c;--shell2:#0c4a51;--on:#f0f8f7;--on2:#a9cccb;--gold:#f0b429;--ongold:#2b1d00;
-#|  --page:#eaf1f0;--sheet:#fbfdfd;--sunk:#e0ebea;--ink:#0b2529;--ink2:#456166;--line:#c9d9d8;--link:#1f47b8;--act:#0b6b6f;--onact:#fff;
+#|  --page:#f3f6f7;--sheet:#fff;--sunk:#e8eff0;--ink:#0b2529;--ink2:#456166;--line:#d6e1e3;--link:#1f47b8;--act:#0b6b6f;--onact:#fff;
 #|  --good:#0b7f55;--bad:#bf2b35;--warn:#9a5f00;--none:#7f9698;--hatch:#b7c9c8;
 #|  --tbad:#fbe6e4;--twarn:#fdf0d2;--tgood:#dcf1e6;--lbad:#eeb9b5;--lwarn:#ecd08e;--lgood:#a5d8bf;
 #|  --s1:#d3e4fb;--s2:#a3c5f5;--s3:#5f93ea;--s4:#1f47b8;--on1:#0b2529;--on3:#0b1a33;--on4:#fff;
@@ -5460,31 +5811,120 @@ if __name__ == "__main__":
 #|.btn:hover{background:var(--sunk)}
 #|.btn.main{background:var(--act);border-color:var(--act);color:var(--onact)}.btn.main:hover{filter:brightness(1.12)}
 #|.acts{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
-#|/* the answer */
-#|.answer{border-radius:14px;padding:30px 32px 26px;border:1px solid var(--lwarn);background:var(--twarn)}
-#|.answer.bad{border-color:var(--lbad);background:var(--tbad)}.answer.good{border-color:var(--lgood);background:var(--tgood)}
-#|.answer h2{font-size:clamp(1.9rem,1.2rem + 2.1vw,2.75rem);font-weight:720;letter-spacing:-.026em;line-height:1.08}
-#|.answer .why{font-size:1.1875rem;line-height:1.45;margin:14px 0 0;max-width:62ch}.answer .then{margin:8px 0 0;max-width:66ch}
-#|.answer .acts{margin-top:20px}.answer .btn:not(.main):hover{background:color-mix(in oklab,var(--ink) 9%,transparent)}
-#|.answer.two{display:grid;grid-template-columns:minmax(0,1fr) minmax(330px,auto);gap:22px 40px;align-items:center}
-#|.holds{list-style:none;padding:0;margin:18px 0 0;display:grid;grid-template-columns:repeat(auto-fit,minmax(330px,1fr));gap:9px 32px}
-#|.holds li{display:flex;gap:10px;align-items:flex-start}.holds .mk{margin-top:3px}
-#|/* what is left */
-#|.left{margin:16px 0 0;border-top:1px solid var(--line)}
-#|.left>div{display:grid;grid-template-columns:132px minmax(0,1fr);gap:20px;padding:18px 0;border-bottom:1px solid var(--line)}
-#|.left dt{font-weight:680}.left dd{margin:0;display:grid;gap:16px}
-#|.left ul{margin:0;padding-left:18px;display:grid;gap:4px}.left dd>div{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,350px);gap:6px 28px;align-items:start}.left p{margin:0}.left .cmd{margin:0}
-#|.left .you{color:var(--ongold);background:var(--gold);border-radius:6px;padding:1px 9px;margin-left:-9px;justify-self:start;align-self:start}
-#|/* what was proven */
-#|.proof{margin-top:14px;border-top:1px solid var(--line)}
-#|.proof details{margin:0;border-bottom:1px solid var(--line)}
-#|.proof summary{list-style:none;display:grid;grid-template-columns:18px minmax(210px,330px) minmax(0,1fr) 128px 12px;gap:14px;align-items:center;padding:9px 4px;color:inherit;font-weight:400}
-#|.proof summary::-webkit-details-marker{display:none}.proof summary:hover{background:var(--sunk)}
-#|.proof svg.wave{width:100%;height:30px;display:block;overflow:visible}.proof .v{text-align:right;white-space:nowrap}
-#|.proof .more,.req .more{width:12px;height:12px;display:block;transition:transform .18s cubic-bezier(.2,.8,.2,1)}.proof [open] .more,.req.on .more{transform:rotate(90deg)}
-#|.proof .in{padding:2px 4px 18px 36px;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px 36px}.proof .in p{margin:0}.proof .in h4{font-size:.875rem;color:var(--ink2);font-weight:600;margin-bottom:2px}
-#|.edge{display:grid;grid-template-columns:18px minmax(210px,330px) minmax(0,1fr) 128px 12px;gap:14px;padding:0 4px;font-size:.8125rem;color:var(--ink2);margin-top:18px}.edge span{grid-column:3;text-align:right}
-#|.delta{list-style:none;padding:0;margin:12px 0 0;display:grid;gap:6px}.delta b{font-weight:650}
+#|/* Verification overview */
+#|.brand {display:flex;align-items:center;gap:12px;padding:0 20px 24px;font-size:1.55rem;font-weight:720;letter-spacing:-.04em}
+#|.brand-eye {display:grid;place-items:center;width:30px;height:23px;border:2px solid #67e2ce;border-radius:75% 12%;transform:rotate(30deg)}
+#|.brand-eye i {width:13px;height:13px;border:3px solid #67e2ce;border-radius:50%}
+#|.top h1 {font-family:ui-monospace,monospace;font-size:1rem;overflow-wrap:anywhere}
+#|.rail .meta {font-size:.77rem}
+#|.foot>div+div {margin-top:10px}
+#|.report-heading,.review header,.owner h3,.answer figcaption {display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+#|.report-heading {margin-bottom:20px}
+#|.report-heading .acts {font-size:.875rem;gap:16px}
+#|.report-heading a {color:var(--act);font-weight:600}
+#|.report-heading h2 {letter-spacing:-.035em;font-weight:700}
+#|.report-heading .btn,.answer .btn,.owner .btn {padding:8px 13px;font-size:.875rem}
+#|.report-heading .btn,.answer .btn:not(.main) {background:var(--sheet);border-color:var(--line)}
+#|.report-heading .btn:hover,.answer .btn:not(.main):hover {background:var(--sunk)}
+#|.answer,.review section,.metrics {border-radius:14px;background:var(--sheet);border:1px solid var(--line);box-shadow:0 2px 3px #002b3210}
+#|.answer {--accent:var(--warn);padding:24px 26px;border-left:5px solid var(--accent);overflow-wrap:anywhere}
+#|.answer.bad {--accent:var(--bad)}
+#|.answer.good {--accent:var(--good)}
+#|.answer h2 {display:flex;align-items:center;gap:12px;font-size:clamp(1.35rem,1rem + 1vw,1.9rem);font-weight:710;letter-spacing:-.03em}
+#|.answer h2 .mk {width:26px;height:26px}
+#|.answer .why {font-size:1.0625rem;line-height:1.45;margin:12px 0 0;max-width:62ch}
+#|.answer .then {margin:8px 0 0;max-width:68ch;font-size:.925rem;color:var(--ink2)}
+#|.answer .acts {margin-top:18px}
+#|.answer.two {display:grid;grid-template-columns:minmax(0,1.3fr) minmax(346px,1fr);gap:20px 32px;align-items:center}
+#|.answer figure {background:var(--page);border-radius:10px;padding:12px 18px;font-size:.835rem;min-width:0}
+#|.answer figcaption {margin-bottom:7px}
+#|.answer figcaption span {color:var(--bad);font-variant-numeric:tabular-nums;font-weight:650}
+#|.answer figure p {margin:7px 0 0;color:var(--ink2)}
+#|.answer .lanes {width:100%;font-size:.78rem;white-space:nowrap}
+#|.answer .lanes td {height:20px}
+#|.answer .lanes td.gap {min-width:8px}
+#|.answer .lanes td i {width:10px;height:10px}
+#|.metrics {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));margin-top:20px;overflow:hidden}
+#|.metrics a {padding:18px 12px;display:flex;align-items:center;gap:12px;justify-content:center;text-decoration:none;color:var(--ink)}
+#|.metrics a+a {border-left:1px solid var(--line)}
+#|.metrics a:hover,.proof summary:hover {background:var(--sunk)}
+#|.metrics a:focus-visible {outline-offset:-4px}
+#|.meter {width:46px;aspect-ratio:1;flex:none;border-radius:50%;background:conic-gradient(var(--color) var(--amount),var(--sunk) 0);mask:radial-gradient(closest-side,transparent 71%,#000 73%)}
+#|.metrics strong,.metric-label,.metric-note {display:block}
+#|.metric-label {font-size:.875rem;font-weight:630}
+#|.metrics strong {font-variant-numeric:tabular-nums;font-size:1.48rem;letter-spacing:-.03em;line-height:1.33}
+#|.metrics small {font-size:.92rem;color:var(--ink2);font-weight:500;letter-spacing:normal}
+#|.metric-note,.mask-note {font-size:.8rem;color:var(--ink2)}
+#|.mask-note {margin:10px 0 0}
+#|.review {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(425px,100%),1fr));align-items:start;gap:20px;margin-top:22px}
+#|.review section {margin:0;padding:0 20px 10px;overflow-wrap:anywhere}
+#|.review header {min-height:74px;padding:16px 0;gap:8px}
+#|.review h2 {font-size:1.17rem}
+#|.review select,.review .seg {font-size:.82rem;border-color:var(--line)}
+#|.review .seg button {padding:6px 11px}
+#|.review select {padding:6px 9px}
+#|.proof details,.owner {margin:0;border-top:1px solid var(--line)}
+#|.proof summary {list-style:none;display:grid;grid-template-columns:18px 1fr minmax(0,36%) 12px;gap:10px;align-items:center;padding:14px 0;color:inherit;font-size:.93rem;font-weight:550}
+#|.proof summary::-webkit-details-marker {display:none}
+#|.proof .v {font-variant-numeric:tabular-nums;text-align:right;font-size:.86rem;color:var(--ink2);font-weight:500}
+#|.proof [data-state=bad] .v {color:var(--bad)}
+#|.proof [data-state=old] .v {color:var(--warn)}
+#|.proof [data-state=ok] .v {color:var(--good)}
+#|.proof .more,.req .more {width:12px;height:12px;display:block;transition:transform .18s ease-out}
+#|.proof [open] .more,.req.on .more {transform:rotate(90deg)}
+#|.proof .in {padding:0 6px 16px 28px;font-size:.91rem}
+#|.proof .in h4 {font-size:.95rem;margin-bottom:6px}
+#|.owner {padding:14px 0}
+#|.owner h3 {font-size:.9rem;font-weight:690;color:var(--act)}
+#|.owner .btn {padding:4px 8px;font-size:.78rem;color:var(--act);border-color:var(--line)}
+#|.owner p {margin:8px 0 0}
+#|.action {margin-top:7px;font-size:.925rem}
+#|.action+.action {padding-top:8px}
+#|.action b {font-weight:600}
+#|.action a {color:var(--ink);text-decoration-color:var(--none)}
+#|.action a:hover {color:var(--link)}
+#|.action .cmd {font-size:.9rem}
+#|#holds,#progress {margin-top:28px}
+#|.holds {padding-left:20px;display:grid;gap:5px}
+#|.delta {list-style:none;padding:0;margin:12px 0 0;display:grid;gap:6px}
+#|.delta b {font-weight:650}
+#|@media (max-width:1110px) {
+#|  .metrics {grid-template-columns:repeat(2,minmax(0,1fr))}
+#|  .metrics a {justify-content:start;padding:14px 20px}
+#|  .metrics a:nth-child(3) {border-left:0}
+#|  .metrics a:nth-child(n+3) {border-top:1px solid var(--line)}
+#|}
+#|@media (max-width:760px) {
+#|  .top {display:flex;align-items:center;flex-wrap:wrap;gap:6px 12px;padding-inline:16px!important}
+#|  .brand {padding:0;font-size:1.2rem}
+#|  .brand-eye {width:23px;height:18px}
+#|  .brand-eye i {width:10px;height:10px}
+#|  .top h1,.top .meta {padding:0!important;margin:0!important}
+#|  .top .meta {margin-left:auto!important}
+#|  .report-heading {gap:8px;margin-bottom:14px}
+#|  .report-heading .acts {font-size:.8rem}
+#|  .report-heading h2 {font-size:1.23rem}
+#|  .report-heading .btn {font-size:.78rem;padding:6px 9px}
+#|  .review section {padding-inline:15px}
+#|  .proof summary {font-size:.87rem;gap:7px}
+#|  .proof .v {font-size:.79rem}
+#|  .answer figure {padding:10px}
+#|  .metrics a {padding:12px;gap:8px}
+#|  .metrics strong {font-size:1.25rem}
+#|  .metric-label {font-size:.81rem}
+#|  .metric-note {font-size:.75rem}
+#|  .meter {width:27px}
+#|  .metrics a {gap:6px;padding-inline:9px}
+#|  .metrics small {font-size:.77rem}
+#|  .answer .lanes {font-size:.7rem}
+#|  .answer .lanes td {min-width:28px}
+#|  .answer .lanes td.gap {min-width:5px}
+#|  .answer .lanes th.row {padding-right:5px}
+#|}
+#|@media (max-width:380px) {
+#|  .meter {display:none}
+#|  .answer .lanes td {min-width:29px}
+#|}
 #|/* the specification */
 #|.map{display:flex;gap:7px;margin:20px 0 4px;align-items:flex-end}
 #|.map div{display:flex;gap:2px;flex-grow:var(--n);flex-basis:0;min-width:0;flex-wrap:nowrap}
@@ -5553,7 +5993,7 @@ if __name__ == "__main__":
 #|  display:grid;
 #|  grid-template-columns:repeat(4,minmax(0,1fr));
 #|  border-block:1px solid var(--line);
-#|  margin:22px 0 38px;
+#|  margin:14px 0 22px;
 #|  padding:14px 0;
 #|}
 #|.run-overview>* {display:flex;align-items:baseline;gap:8px;padding:0 16px;color:var(--ink2);font-size:.9375rem}
@@ -5600,6 +6040,9 @@ if __name__ == "__main__":
 #|.plain td{border-bottom:1px solid var(--line);padding:9px 14px 9px 0;vertical-align:top}.plain td.num,.plain th.num{text-align:right}
 #|.empty{background:var(--sheet);border:1px solid var(--line);border-radius:12px;padding:20px 22px;margin-top:14px}.empty p:last-child{margin:0}
 #|/* detection */
+#|.measurement {background:var(--sheet);border:1px solid var(--line);border-left:4px solid var(--warn);padding:16px 18px;border-radius:10px;margin-top:12px;overflow-wrap:anywhere}
+#|.measurement h3 {font-size:1rem;margin-bottom:8px}
+#|.measurement p {margin-bottom:4px}
 #|.bars{display:grid;grid-template-columns:minmax(130px,max-content) minmax(0,1fr) auto;gap:8px 14px;align-items:center;margin-top:12px}
 #|.bars .bar{display:flex;gap:2px;height:12px}.bars .bar i{display:block;height:12px;border-radius:2px;min-width:3px}.bars .num{color:var(--ink2);font-size:.875rem}.bars .in-time{font-weight:680}
 #|details{margin-top:16px}summary{cursor:pointer;color:var(--link);font-weight:600}
@@ -5607,10 +6050,10 @@ if __name__ == "__main__":
 #|.bug{background:var(--sheet);border:1px solid var(--line);border-radius:12px;padding:24px 26px 26px;margin-top:18px;scroll-margin-top:16px}.bug h3{margin:0 0 4px;font-size:1.375rem}
 #|.facts{display:grid;grid-template-columns:130px minmax(0,1fr);gap:0;margin:16px 0 0}.facts dt,.facts dd{margin:0;padding:10px 0;border-top:1px solid var(--line)}.facts dt{color:var(--ink2)}.facts.wide{grid-template-columns:minmax(130px,auto) minmax(0,1fr)}.facts.wide dt{padding-right:20px;overflow-wrap:anywhere}.facts p{margin:0}.facts .cmd{margin:0}
 #|.diff{margin:0;padding:0;white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.6}.diff .o{color:var(--bad)}.diff .w{color:var(--good)}
-#|.lanes{border-collapse:collapse;font-size:.8125rem}.lanes th.row{text-align:right;font-weight:400;padding:0 10px 0 0;white-space:nowrap;position:sticky;left:0;background:var(--sheet);z-index:1}.answer .lanes th.row{background:var(--tbad)}
+#|.lanes{border-collapse:collapse;font-size:.8125rem}.lanes th.row{text-align:right;font-weight:400;padding:0 10px 0 0;white-space:nowrap;position:sticky;left:0;background:var(--sheet);z-index:1}.answer .lanes th.row{background:var(--page)}
 #|.lanes td{min-width:32px;height:25px;text-align:center;border-bottom:1px solid var(--line);padding:0}.lanes td.gap{min-width:16px;border-bottom-color:transparent}.lanes thead th{font-weight:400;color:var(--ink2);padding:0 2px 5px}
 #|.lanes td i{display:inline-block;width:12px;height:12px;border-radius:50%;background:var(--l1);vertical-align:middle}.lanes .hit{background:color-mix(in oklab,var(--bad) 15%,transparent)}.lanes .hit i{background:var(--bad)}.lanes thead .hit{color:var(--ink);font-weight:680;border-radius:5px 5px 0 0}
-#|.answer .lanes td{border-bottom-color:var(--lbad)}.answer .lanes td.gap{border-bottom-color:transparent}.answer figure{margin:0}.answer figcaption{font-size:.875rem;margin-top:8px;max-width:44ch;color:var(--ink2)}
+#|.answer .lanes td{border-bottom-color:var(--line)}.answer .lanes td.gap{border-bottom-color:transparent}.answer figure{margin:0}
 #|.board{border-collapse:separate;border-spacing:3px;font-size:.875rem;margin-top:8px}.board th{font-weight:400;color:var(--ink2);padding:2px 4px;text-align:center;min-width:34px}
 #|.board th.tilt{height:92px;vertical-align:bottom}.board th.tilt span{writing-mode:vertical-rl;transform:rotate(180deg);display:inline-block}.board th.row{text-align:left;color:var(--ink);white-space:nowrap;padding-right:14px}
 #|.board td{width:34px;height:27px;text-align:center;box-shadow:inset 0 0 0 1px var(--none);border-radius:3px}.board td.na{box-shadow:none}
@@ -5626,7 +6069,7 @@ if __name__ == "__main__":
 #|.steps{padding-left:22px;margin:12px 0 0}.steps li{margin-bottom:12px;padding-left:4px;max-width:76ch}.steps b{font-weight:650}
 #|#tip{position:fixed;z-index:9;pointer-events:none;background:var(--ink);color:var(--sheet);padding:7px 11px;border-radius:6px;font-size:.8125rem;line-height:1.4;max-width:300px;opacity:0}#tip.on{opacity:1}
 #|@media (max-width:1180px){.panel{padding:30px 28px 80px}.panel.beside{grid-template-columns:minmax(0,1fr);gap:48px}.beside>.advice{position:static}.beside>.advice>div{display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:0 32px}
-#|  .answer.two{grid-template-columns:minmax(0,1fr)}.left dd>div{grid-template-columns:minmax(0,1fr)}.unit{grid-template-columns:minmax(0,1fr) 230px}}
+#|  .answer.two{grid-template-columns:minmax(0,1fr)}.unit{grid-template-columns:minmax(0,1fr) 230px}}
 #|@media (max-width:1180px) and (min-width:761px){.flow{grid-template-columns:repeat(3,minmax(0,1fr));gap:22px 14px}.items{height:340px}.col5:nth-child(3) .seg5{width:100%}}
 #|@media (max-width:760px){
 #|  .flow{grid-template-columns:minmax(0,1fr);gap:10px}.seg5{width:100%;padding:11px 20px}.col5:not(.on) .items{display:none}.items{height:min(52vh,420px)}.it5{padding:9px 8px}
@@ -5635,16 +6078,14 @@ if __name__ == "__main__":
 #|  [role=tablist]{flex-direction:row;overflow-x:auto;margin:0;padding:0 8px;background:var(--shell);position:sticky;top:0;z-index:5;scrollbar-width:none}
 #|  [role=tab]{border-radius:8px 8px 0 0;padding:12px;gap:7px;flex:none}[role=tab].gap{margin-top:0}
 #|  .panel{padding:20px 16px 70px}h2{font-size:1.5rem}section,.unit,.bug{scroll-margin-top:66px}section+section{margin-top:44px}
-#|  .answer{padding:22px 18px 20px;border-radius:12px}.answer .why{font-size:1.0625rem}.answer .btn{flex:1 1 auto;text-align:center}.holds{grid-template-columns:minmax(0,1fr)}
-#|  .left>div{grid-template-columns:minmax(0,1fr);gap:8px}.left .you{margin-left:0}
-#|  .proof summary{grid-template-columns:18px minmax(0,1fr) auto 12px;gap:2px 10px}.proof .w{grid-column:2/-1;grid-row:2}.proof .v{grid-column:3;grid-row:1}.proof .m{grid-column:4;grid-row:1}.proof svg.wave{height:24px}.proof .in{grid-template-columns:minmax(0,1fr);padding-left:32px}.edge{display:none}
+#|  .answer{padding:22px 18px 20px;border-radius:12px}.answer .why{font-size:1.0625rem}.answer .btn{flex:1 1 auto;text-align:center}
 #|  .map{gap:3px}.map div{gap:1px}.map a{min-width:2px;border-radius:1px}
 #|  .unit{grid-template-columns:minmax(0,1fr)}.body{padding:18px 14px 20px}.steps7{grid-template-columns:18px minmax(0,1fr)}.steps7 dd{grid-column:2;margin-bottom:5px}
 #|  .matrix td.c,.matrix th.c{width:58px}.matrix .says{min-width:220px}
 #|  table.time th,table.time td{min-width:34px}table.time th.row,.heat th.row{max-width:104px;white-space:normal;line-height:1.15;font-size:.8125rem}
 #|  .bars{grid-template-columns:minmax(0,1fr) auto}.bars .bar{grid-column:1/-1;margin-bottom:5px}.bug{padding:18px 16px 20px}.facts,.facts.wide,.picked .facts{grid-template-columns:minmax(0,1fr)}.facts dd{border-top:0;padding-top:0}.chat{grid-template-columns:minmax(0,1fr)}}
 #|@media (prefers-reduced-motion:reduce){*{transition:none!important}}
-#|@media print{.rail,.advice,.tools,.pick,.cmd button,.btn{display:none!important}#app{display:block}.panel,.panel[hidden]{display:block!important;padding:0 0 30px}body{background:#fff}.proof .in{display:grid}}
+#|@media print{.rail,.advice,.tools,.pick,.cmd button,.btn{display:none!important}#app{display:block}.panel,.panel[hidden]{display:block!important;padding:0 0 30px}body{background:#fff}.review{display:block}.review section{break-inside:avoid}.review header select,.review .seg{display:none}.review .owner[hidden],.review details[hidden]{display:block!important}}
 #|</style>
 #|</head>
 #|<body>
@@ -5685,9 +6126,12 @@ if __name__ == "__main__":
 #|/* ---- shell */
 #|const openBugs=D.bugs.filter(b=>['claimed','confirmed'].includes(b.status)),V=D.reqs.filter(r=>r.state==='verified').length;
 #|const REQ=Object.fromEntries(D.reqs.map(r=>[r.id,r])),failed=D.runs.length-D.counts.pass;
+#|const unresolved = D.weak.filter(f=>f.status==='noresult');
+#|const missed = D.weak.filter(f=>f.status!=='noresult');
+#|const retryFault = f => f.sealed || f.kind==='violation' ? 'argos sabotage run' : 'argos recheck '+f.key;
 #|const TABS=[['result','Result'],['decide','Your decisions',D.cards.length,'you','cards wait for you'],['bugs','Bugs',openBugs.length,'alert','bugs open'],
 #| ['spec','Specification',D.reqs.length-V,'','requirements without all their evidence',1],['trace','Traceability'],['timing','Timing',D.cross.missing+D.cross.thin+D.cross.wrong,'','crossings missing, rare or wrong'],
-#| ['tests','Tests',failed,'alert','simulations that did not pass'],['detection','Detection',D.weak.length,'','injected mistakes that nobody noticed'],['help','Help',0,'','',1]];
+#| ['tests','Tests',failed,'alert','simulations that did not pass'],['detection','Detection',D.weak.length,'','faults to investigate'],['help','Help',0,'','',1]];
 #|const app=document.getElementById('app'),P={},B={},mainEl=$('main');
 #|const goTab=id=>{for(const [k] of TABS){const on=k===id;P[k].hidden=!on;B[k].setAttribute('aria-selected',String(on));B[k].tabIndex=on?0:-1}
 #|  const t=B[id],l=t.parentNode;if(l.scrollWidth>l.clientWidth)l.scrollLeft=t.offsetLeft-l.clientWidth/2+t.offsetWidth/2;
@@ -5698,7 +6142,9 @@ if __name__ == "__main__":
 #|for(const [k,t,n,c,mean,gap] of TABS){
 #|  B[k]=$('button',{type:'button',role:'tab',id:'t-'+k,'aria-controls':k,class:gap&&'gap',on:{click:()=>pickTab(k)}},t,n>0&&$('i',{class:c,title:N(n)+' '+mean},N(n)));list.append(B[k]);
 #|  mainEl.append(P[k]=$('div',{class:'panel',role:'tabpanel',id:k,'aria-labelledby':'t-'+k,tabindex:-1}))}
-#|app.append($('div',{class:'rail'},$('div',{class:'top'},$('h1',null,D.name+', how it was verified'),$('div',{class:'meta'},D.date)),list,$('div',{class:'meta foot'},D.versions.map(v=>$('div',null,`${v[0]}: ${v[1]}`)))),mainEl)}
+#|const brand = $('div',{class:'brand'},$('span',{'aria-hidden':'true',class:'brand-eye'},$('i')),'Argos');
+#|const top = $('div',{class:'top'},brand,$('h1',null,D.name),$('div',{class:'meta'},D.date));
+#|app.append($('div',{class:'rail'},top,list,$('div',{class:'meta foot'},D.versions.map(v=>$('div',null,`${v[0]}: ${v[1]}`)))),mainEl)}
 #|const put=(tab,...k)=>P[tab].append(...k.flat().filter(Boolean));
 #|const sect=(id,title,intro,...k)=>$('section',{id},$('h2',null,title),intro&&$('p',{class:'sub'},intro),...k);
 #|const advice=(tab,beside,...a)=>{a=a.filter(Boolean);if(!a.length)return;const x=$('aside',{class:'advice','aria-label':'Advice'},$('h3',null,'Advice'),$('div',null,a.map(([t,p,c])=>$('article',null,$('h4',null,t),$('p',null,p),c&&cmd(c)))));
@@ -5718,29 +6164,116 @@ if __name__ == "__main__":
 #|const runLabels = {pass:'Passed', fail:'Failed', hang:'Timed out', none:'No verdict'};
 #|
 #|/* ---- result */
-#|{const b=openBugs[0],fig=b&&b.moment!=null&&$('figure',null,lanes(b,10),$('figcaption',null,`Cycle ${b.moment}: ${listed(names(b))}${names(b).length>1?' fall together':''}. ${b.seen.replace(/ \(cycle.*$/,'')}.`));
-#|const then=D.why.slice(1);
-#|put('result',$('section',{id:'answer',class:'answer '+D.tone+(fig?' two':'')},$('div',null,$('h2',null,D.title),$('p',{class:'why'},D.why[0]),then.map(t=>$('p',{class:'then'},t)),
-#|    $('div',{class:'acts'},b&&$('a',{class:'btn main',href:'#'+b.id},'See the bug'),!b&&(D.strange.some(f=>!f.bug)?$('a',{class:'btn main',href:'#tests?status=problem'},'See the failures'):D.counts.none?$('a',{class:'btn main',href:'#tests?status=none'},'Review missing verdicts'):D.tone==='good'?$('a',{class:'btn main',href:'#limits'},'Read what it does not say'):D.cards.length>0?$('a',{class:'btn main',href:'#decide'},'See your decisions'):!D.reqs.length&&$('a',{class:'btn main',href:'#spec'},'See the specification')),b&&copyBtn('Copy the ticket for the designer',b.ticket),copyBtn('Copy this summary',D.summary))),fig),
-#|  D.holds.length>0&&$('section',{id:'holds',style:'margin-top:26px'},$('h3',null,'What holds today'),$('ul',{class:'holds',style:'margin-top:10px'},D.holds.map(h=>$('li',null,mark('ok'),$('span',null,up(h)+'.'))))));
-#|if (D.runs.length) {
-#|  const overview = $('nav', {class:'run-overview', 'aria-label':'Simulation results'});
-#|  for (const [status, label] of Object.entries(runLabels)) {
-#|    const count = D.counts[status];
-#|    const content = [$('b', null, N(count)), label];
-#|    overview.append(count ? $('a', {class:status, href:'#tests?status='+status}, content) : $('span', null, content));
+#|{
+#|  const header = $('header',{class:'report-heading'},
+#|    $('h2',null,'Verification overview'),
+#|    $('div',{class:'acts'}, D.history.length>1 && $('a',{href:'#progress'},'View changes'),
+#|      copyBtn('Copy summary',D.summary)));
+#|  const bug = openBugs[0];
+#|  const issue = D.strange.some(f=>!f.bug);
+#|  const primary = bug ? [bug.id, 'View '+bug.id] :
+#|    issue ? ['tests?status=problem','Inspect failures'] :
+#|    D.counts.none ? ['tests?status=none','Review missing verdicts'] :
+#|    D.tone==='good' ? ['limits','Review limitations'] :
+#|    D.cards.length ? ['decide','Review decisions'] :
+#|    !D.reqs.length ? ['spec','View specification'] : ['proof','Review evidence'];
+#|  const figure = bug && bug.moment!=null && bug.events?.length && $('figure',null,
+#|    $('figcaption',null,$('b',null,'Event trace'),$('span',null,'Cycle '+bug.moment)),
+#|    lanes(bug,10),$('p',null,bug.seen.replace(/ \(cycle.*$/,'')));
+#|  const verdict = $('section',{id:'answer',class:'answer '+D.tone+(figure?' two':'')},
+#|    $('div',null,
+#|      $('h2',null,mark({bad:'bad',good:'ok',warn:'part'}[D.tone]),D.title),
+#|      $('p',{class:'why'},D.why[0]),
+#|      D.why.slice(1).map(t=>$('p',{class:'then'},t)),
+#|      $('div',{class:'acts'},$('a',{class:'btn main',href:'#'+primary[0]},primary[1]),
+#|        bug && copyBtn('Copy bug ticket',bug.ticket))),
+#|    figure || null);
+#|  put('result',header,verdict);
+#|
+#|  const metrics = $('nav',{class:'metrics','aria-label':'Verification metrics'});
+#|  function metric(label,to,have,total,caption,attention=false) {
+#|    const fraction = total ? Math.min(have/total,1) : 0;
+#|    const color = !total ? 'none' : attention ? 'warn' : fraction===1 ? 'good' : 'act';
+#|    metrics.append($('a',{href:'#'+to},
+#|      $('span',{class:'meter','aria-hidden':'true',style:'--amount:'+fraction*100+'%;--color:var(--'+color+')'}),
+#|      $('span',null,$('span',{class:'metric-label'},label),
+#|        $('strong',null,total ? N(have) : '—',total ? $('small',null,' / '+N(total)) : null),
+#|        $('span',{class:'metric-note'},caption))));
 #|  }
-#|  put('result', overview);
-#|}
-#|if(D.left.length)put('result',sect('left','What is left, and for whom',null,$('dl',{class:'left'},D.left.map(([g,rows])=>$('div',null,$('dt',{class:g==='you'&&'you'},Object.fromEntries(D.groups)[g]),
-#|  g==='agents'?$('dd',null,$('div',null,$('ul',null,rows.map(r=>$('li',null,r.text+'. ',$('a',{href:'#'+r.to},'See')))),$('p',{class:'sub'},'In the chat, choose the agent ',$('b',null,'lead'),' and write: “Go on.” It hands out this work.')))
-#|  :$('dd',null,rows.map(r=>$('div',null,$('p',null,r.text+'. ',r.to&&$('a',{href:'#'+r.to},'See')),$('div',null,r.ask&&$('p',{class:'sub',style:'margin-bottom:8px'},'In the chat, ask the agent ',$('b',null,'guide'),`: “${r.ask}” Or in a terminal:`),r.do[0]&&cmd(r.do[0]))))))))));
-#|const wave=(a,b,s)=>{const y0=24,y1=5,E=930,hi=s==='ok',x=hi?E-40:b?Math.max(a?18:0,(E-40)*Math.min(a,b)/b):0,c=s==='bad'?'--bad':s==='old'?'--none':'--act',st=`stroke="var(${c})" stroke-width="2" vector-effect="non-scaling-stroke"`;
-#|  return `<svg class="wave" viewBox="0 0 1000 30" preserveAspectRatio="none" aria-hidden="true">`+(x>0?`<path d="M0 14.5L7 ${y1}H${x-7}L${x} 14.5L${x-7} ${y0}H7Z" ${st} fill="var(${c})" fill-opacity=".2"/>`:'')+
-#|   (hi?`<path d="M${x} ${y0}H${E-12}L${E-4} ${y1}H1000" ${st.replace(c,'--good')} fill="none"/>`:`<path d="M${x} ${y0}H1000" ${st.replace(c,'--none')} fill="none"/>`)+`<path d="M${E} -7V37" stroke="var(--ink)" stroke-width="1.5" stroke-dasharray="4 3" vector-effect="non-scaling-stroke"/></svg>`};
-#|put('result',sect('proof','What was proven','Eight questions to ask before you sign. A signal goes high when its proof is complete, and all of them must be high at the dashed line. Open a row to see what was measured, and what it does not say.',
-#|  $('div',{class:'edge'},$('span',null,'sign-off')),$('div',{class:'proof',style:'margin-top:2px'},D.proof.map(p=>$('details',null,$('summary',null,mark(p.state),$('span',null,p.ask),$('span',{class:'w',html:wave(p.have,p.all,p.state)}),$('span',{class:'v'},p.value),more()),
-#|    $('div',{class:'in'},$('div',null,$('h4',null,'What was measured'),$('p',null,p.said)),$('div',null,$('h4',null,'What it does not say'),$('p',null,p.limit)),$('p',null,$('a',{href:'#'+p.to},`Open ${TABS.find(t=>t[0]===p.to)[1]}`))))))));
+#|  metric('Requirements','spec',V,D.reqs.length,D.reqs.length?'Fully verified':'No requirements');
+#|  metric('Timing','timing',D.cross.done,D.cross.possible,D.cross.wrong ?
+#|    S(D.cross.wrong,'contradiction') : 'Crossings covered',D.cross.wrong);
+#|  metric('Detection',unresolved.length ? 'inconclusive' : 'detection',D.faults.detected,D.faults.counted,
+#|    unresolved.length ? N(unresolved.length)+' inconclusive' : !D.trained && D.faults.counted ?
+#|    'Remeasure faults' : 'Faults detected',!D.trained || unresolved.length);
+#|  metric('Simulations','tests',D.counts.pass,D.runs.length,D.runs.length ?
+#|    (D.masked.length ? 'Passed with fixes' : 'Passed') : 'No runs yet',failed);
+#|  put('result',metrics);
+#|  if(D.masked.length && D.runs.length) put('result',$('p',{class:'mask-note'},'Simulations use a temporary fix for ',
+#|    D.masked.map((id,i)=>[i?', ':'',$('a',{href:'#'+id},id)]),'.'));
+#|  if (failed) {
+#|    const overview = $('nav', {class:'run-overview', 'aria-label':'Simulation results'});
+#|    for (const [status, label] of Object.entries(runLabels)) {
+#|      const count = D.counts[status];
+#|      const content = [$('b', null, N(count)), label];
+#|      overview.append(count ? $('a', {class:status, href:'#tests?status='+status}, content) : $('span', null, content));
+#|    }
+#|    put('result', overview);
+#|  }
+#|
+#|  const review = $('div',{class:'review'});
+#|  const proofs = $('div',{class:'proof'});
+#|  const pending = D.proof.filter(p=>p.state!=='ok').length;
+#|  const filters = $('div',{class:'seg',role:'group','aria-label':'Filter sign-off checks'});
+#|  const labels = {read:'Specification read',accepted:'Human approval',evidence:'Requirement evidence',
+#|    time:'Event crossings',noticed:'Fault detection',attacked:'RTL review',closed:'Bugs closed',exam:'Blind exam'};
+#|  for(const p of D.proof) {
+#|    const link = p.id==='coverage' ? 'coverage' : p.id==='noticed' && unresolved.length ? 'inconclusive' : p.to;
+#|    const state = {ok:'Complete',part:'Partial',no:'Missing',bad:'Problem',old:'Outdated'}[p.state];
+#|    proofs.append($('details',{'data-state':p.state},
+#|      $('summary',null,mark(p.state,state),$('span',null,labels[p.id]||p.short),
+#|        $('span',{class:'v'},p.value),more()),
+#|      $('div',{class:'in'},$('h4',null,p.ask),$('p',null,p.said),$('p',{class:'sub'},p.limit),
+#|        $('a',{href:'#'+link},'Open '+TABS.find(t=>t[0]===p.to)[1]))));
+#|  }
+#|  for(const [open,label] of [[false,'All '+D.proof.length],[true,'Open '+pending]]) {
+#|    filters.append($('button',{type:'button','aria-pressed':String(!open),on:{click:e=>{
+#|      for(const button of filters.children) button.setAttribute('aria-pressed',String(button===e.currentTarget));
+#|      for(const proof of proofs.children) proof.hidden=open && proof.dataset.state==='ok';
+#|      empty.hidden=!open || pending>0;
+#|    }}},label));
+#|  }
+#|  const empty = $('p',{class:'sub',hidden:true},'All sign-off checks are complete.');
+#|  review.append($('section',{id:'proof'},$('header',null,$('h2',null,'Sign-off checks'),filters),proofs,empty));
+#|
+#|  if(D.left.length) {
+#|    const queue = $('section',{id:'left'});
+#|    const roles = Object.fromEntries(D.groups);
+#|    const select = $('select',{'aria-label':'Filter actions by owner'},
+#|      $('option',{value:''},'All owners'),D.left.map(([id])=>$('option',{value:id},roles[id])));
+#|    queue.append($('header',null,$('h2',null,'Next actions'),select));
+#|    const groups = [];
+#|    for(const [id,rows] of D.left) {
+#|      const group = $('div',{class:'owner','data-owner':id},$('h3',null,roles[id]));
+#|      for(const r of rows) {
+#|        const action = r.to ? $('a',{href:'#'+r.to},r.text) : r.text;
+#|        const line = $('div',{class:'action'},r.who && $('b',null,r.who+' '),action);
+#|        if(r.do[0] && id!=='agents') line.append(cmd(r.do[0]));
+#|        group.append(line);
+#|      }
+#|      if(id==='agents') group.querySelector('h3').append(copyBtn('Copy /argos-verify','/argos-verify'));
+#|      if(id==='you' && rows[0].ask) group.append($('p',{class:'sub small'},'Ask guide “'+rows[0].ask+'” in chat.'));
+#|      groups.push(group);
+#|      queue.append(group);
+#|    }
+#|    select.addEventListener('change',()=>{
+#|      for(const group of groups) group.hidden=!!select.value && group.dataset.owner!==select.value;
+#|    });
+#|    review.append(queue);
+#|  }
+#|  put('result',review);
+#|  if(D.holds.length) put('result',$('section',{id:'holds'},$('h3',null,'Supporting results'),
+#|    $('ul',{class:'holds'},D.holds.map(h=>$('li',null,up(h)+'.')))));
 #|{const h=D.history,now=h[h.length-1],was=h[h.length-2];if(was){
 #|  const d=[['verified','requirement with all its evidence','requirements with all their evidence'],['crossed','crossing seen','crossings seen'],['detected','injected mistake noticed','injected mistakes noticed'],['attacks','attack made','attacks made'],['bugs','bug found','bugs found'],['closed','bug closed','bugs closed'],['requirements','requirement','requirements']]
 #|   .map(([k,o,m])=>[now[k]-was[k],o,m]).filter(x=>x[0]).map(([n,o,m])=>$('li',null,$('b',null,(n>0?'+':'−')+N(Math.abs(n))),' '+(Math.abs(n)===1?o:m)));
@@ -5755,6 +6288,35 @@ if __name__ == "__main__":
 #|    line('Evidence, in percent',[{n:'Crossings',v:share('crossed','possible')},{n:'Mistakes noticed',v:share('detected','counted')},{n:'Requirements',v:share('verified','requirements')},{n:'Attacks',v:share('attacks','attacks_all')}],100,v=>v),
 #|    line('Bugs',[{n:'Found',v:h.map(p=>p.bugs)},{n:'Closed',v:h.map(p=>p.closed)}],top%2?top+1:top,v=>v)),
 #|    h.length>2&&$('details',null,$('summary',null,'The same figures in a table'),plain(['Date','Requirements','Crossings','Mistakes noticed','Attacks','Bugs','Closed'],h.map(p=>[p.date,`${p.verified} of ${p.requirements}`,`${N(p.crossed)} of ${N(p.possible)}`,`${p.detected} of ${p.counted}`,`${p.attacks} of ${p.attacks_all}`,p.bugs,p.closed])))))}}}
+#|
+#|// Old reports may predate the separate RTL fingerprint.
+#|{
+#|  const now=D.history[D.history.length-1];
+#|  const previous=D.history.slice(0,-1).reverse().filter(p=>p.rtl && p.stamp);
+#|  if(now && now.rtl && previous.length) {
+#|    const table=$('div'), label=p=>p.rtl+' · '+p.stamp.slice(0,10);
+#|    const select=$('select',{'aria-label':'Compare with snapshot'},
+#|      previous.map((p,i)=>$('option',{value:i},p.date+' · '+label(p)+' · #'+(previous.length-i))));
+#|    const compare=()=>{
+#|      const p=previous[Number(select.value)];
+#|      const ratio=(r,a,b)=>r[b] ? N(r[a])+' / '+N(r[b])+' ('+pc(r[a],r[b])+')' : '—';
+#|      const metric=(title,a,b)=>[title,ratio(p,a,b),ratio(now,a,b)];
+#|      const detection=r=>r.current_faults ? ratio(r,'detected','counted') : 'Unconfirmed';
+#|      table.replaceChildren(plain(['Evidence','Baseline','Current'],[
+#|        ['RTL',p.rtl,now.rtl],['All inputs',p.stamp.slice(0,10),now.stamp.slice(0,10)],
+#|        ['Temporary fixes',p.masked.join(', ')||'None',now.masked.join(', ')||'None'],
+#|        ['Verdict',p.verdict,now.verdict],metric('Requirements','verified','requirements'),
+#|        metric('Timing','crossed','possible'),metric('Simulations','passed','simulations'),
+#|        ['Fault detection',detection(p),detection(now)],['Open bugs',p.bugs-p.closed,now.bugs-now.closed]
+#|      ]));
+#|    };
+#|    select.value=String(Math.max(0,previous.findIndex(p=>p.rtl!==now.rtl)));
+#|    select.addEventListener('change',compare);
+#|    compare();
+#|    put('result',sect('versions','Compare RTL versions','The input fingerprint also tracks the bench, specification and simulation settings. Changes can affect the comparison.',
+#|      $('div',{class:'tools'},$('label',null,'Baseline ',select)),table));
+#|  }
+#|}
 #|
 #|/* ---- the seven distances around an event */
 #|const COL=['3 to 5 cycles before','2 cycles before','1 cycle before','in the same cycle','1 cycle after','2 cycles after','3 to 5 cycles after'],SHORT=['−3..5','−2','−1','same','+1','+2','+3..5'];
@@ -5838,6 +6400,20 @@ if __name__ == "__main__":
 #|  ['What is not in the text cannot be verified','When a sentence is silent on a case, the right answer is a question to its author, not a guess in a check.'])}
 #|
 #|/* ---- timing */
+#|{
+#|  const c=D.coverage;
+#|  if(c && (c.rows.length||c.stale||c.missing.length)){
+#|    const missing=c.missing.length?' Missing metrics include '+c.missing.join(', ')+'.':'';
+#|    const note=c.stale?'The export is from an earlier version. Import a new measurement.':
+#|      c.rows.length?'Imported from '+c.source+' on '+c.date+'. Each scope is shown separately.':'No measurements on this version.';
+#|    const rows=c.rows.slice().sort((a,b)=>a.covered/a.total-b.covered/b.total);
+#|    put('timing',sect('coverage','Functional and code coverage',note+missing,
+#|      rows.length>0&&plain(['Scope','Metric','Covered','Rate','Target'],rows.map(r=>[
+#|        r.scope,r.metric,N(r.covered)+' / '+N(r.total),pc(r.covered,r.total),
+#|        r.goal?[mark(r.below?'bad':'ok'), ' '+r.goal+' %']:'—']),[2,3,4]),
+#|      cmd(c.rows.length?'argos coverage show':'argos coverage stamp')));
+#|  }
+#|}
 #|if(D.base.length){
 #|  const states=Object.keys(D.in_state).sort(),counted=new Set(Object.values(D.in_state).flatMap(x=>x.filter((_,i)=>!(i%2)))),near=[0,1,2,3,4,5,6].filter(i=>D.base.some(a=>D.base.some(b=>counted.has(AT.get(cellName(a,b,i))))));let ev=null,state='';
 #|  const pair=(a,b)=>{let miss=0,thin=0,min=Infinity,sum=0,poss=0;const c=state&&S1;for(const i of c?near:[0,1,2,3,4,5,6]){const x=AT.get(cellName(a,b,i));if(x==null)continue;const s=D.cells.status[x];if(s==='i')continue;poss++;const n=c?c[x]||0:D.cells.count[x];sum+=n;min=Math.min(min,n);if(c?!n:s==='m')miss++;else if(!c&&s==='t')thin++}
@@ -5863,6 +6439,26 @@ if __name__ == "__main__":
 #|   Object.keys(D.states).length>0&&sect('states','Configurations that changed while it was running',`Verifying a configuration once is not enough: it must also change at a bad moment. ${N(D.moves.reduce((t,m)=>t+m[1],0))} changes were seen.`,
 #|    plain(['State','Its values','Changes seen'],Object.entries(D.states).map(([s,v])=>[$('b',null,s),v.join(', '),D.moves.filter(m=>m[0].startsWith(s+':')).map(m=>m[0].slice(s.length+1).replace('>',' to ')+' ('+N(m[1])+')').join(', ')||'none']))));
 #|  draw();
+#|  if(D.triples){
+#|    const indices=D.cells.names.map((n,i)=>i).filter(i=>D.cells.names[i].split('=').length===3);
+#|    const body=$('div'), filter=$('select',{'aria-label':'Triple status'},
+#|      [['open','Open'],['d','Covered'],['i','Excluded'],['all','All']].map(([value,label])=>$('option',{value},label)));
+#|    const search=$('input',{type:'search','aria-label':'Search triples',placeholder:'Event name'});
+#|    const drawTriples=()=>{
+#|      const rows=indices.filter(i=>(filter.value==='all'||(filter.value==='open'?'mtw':filter.value).includes(D.cells.status[i]))
+#|        &&D.cells.names[i].toLowerCase().includes(search.value.trim().toLowerCase()));
+#|      body.replaceChildren($('p',{class:'sub'},S(rows.length,'combination')+(rows.length>100?' · First 100 shown. Refine the search.':'')),
+#|        plain(['Simultaneous events','Hits','Runs','Status'],rows.slice(0,100).map(i=>{
+#|          const name=D.cells.names[i], why=D.reasons[D.cells.why[i]];
+#|          return [D.cells.status[i]==='i'?name:$('a',{href:'#trace?cov='+encodeURIComponent(name.replaceAll('=','&'))},name),
+#|            N(D.cells.count[i]),N(D.cells.runs[i]),ST[D.cells.status[i]]+(why?' · '+why:'')];
+#|        }),[1,2]));
+#|    };
+#|    filter.onchange=search.oninput=drawTriples;
+#|    drawTriples();
+#|    put('timing',sect('triples','Three events in the same cycle','Only simultaneous observations count. Open a combination to see its test and requirement links.',
+#|      $('div',{class:'tools'},filter,search),body));
+#|  }
 #|  advice('timing',true,D.cross.missing+D.cross.thin>0?['Close the gaps',`${N(D.cross.missing)} crossings were never seen and ${N(D.cross.thin)} are too rare. The engine moves the events until they meet.`,'argos cross go']:['Now question what is hatched','A crossing excluded by mistake looks just as quiet as one that works.','argos decide impossible'],
 #|    D.cross.wrong>0&&['A reason was false',`${N(D.cross.wrong)} crossings declared impossible were seen.`,'argos cross list wrong'],
 #|    ['Read the column in the middle','Two events in the same cycle need a rule of priority. If the specification gives none, that is a question, not a test.'],
@@ -5878,7 +6474,10 @@ if __name__ == "__main__":
 #|const RC=Object.fromEntries(D.reqs.map(r=>[r.id,cover(L.req_pairs[r.id],L.req_values[r.id])])),TC=Object.fromEntries(tests.map(t=>[t,cover(L.test_pairs[t],L.test_values[t])]));
 #|const T=[];for(const [r,c,x] of L.checks)for(let i=0;i<x.length;i+=3)T.push({r,c,t:x[i]<0?null:tests[x[i]],n:x[i+1],runs:x[i+2]});
 #|const M=L.faults.map(f=>({id:f[0],file:f[1],line:f[2],kind:f[3],old:f[4],now:f[5],st:f[6],...(f[6]==='noticed'?{r:f[7],c:f[8],t:f[9]}:{}),seed:f[10],extra:f[11],msg:f[12]})),MK=Object.fromEntries(M.map(m=>[m.id,m]));
-#|const covs=[...L.values.map((v,i)=>({id:v,i:np+i,label:v.replace('=',' = '),g:'Configuration'})),...L.pairs.map(([a,b,all,ok,none],i)=>({id:a+'&'+b,i,a,b,all,ok,none,label:a===b?a+' twice':a+' and '+b,g:'Pairs of events'}))],CK=Object.fromEntries(covs.map(c=>[c.id,c]));
+#|const covs=[...L.values.map((v,i)=>({id:v,i:np+i,label:v.replace('=',' = '),g:'Configuration'})),...L.pairs.map((entry,i)=>{
+#|  const events=entry.slice(0,-3),[a,b,third]=events,[all,ok,none]=entry.slice(-3);
+#|  return {id:events.join('&'),i,a,b,third,all,ok,none,label:a===b?a+' twice':listed(events),g:third?'Simultaneous triples':'Pairs of events'};
+#|})],CK=Object.fromEntries(covs.map(c=>[c.id,c]));
 #|const chks=[...new Set([...Object.keys(L.where),...T.map(x=>x.c)])].sort(),caught={},by=(o,k)=>{o[k]=(o[k]||0)+1};for(const m of M)if(m.st==='noticed')for(const k of ['r','c','t'])if(m[k])by(caught,k+m[k]);
 #|const testsOf={};for(const x of T)if(x.t)(testsOf[x.r]=testsOf[x.r]||new Set()).add(x.t);
 #|let pick={},order=[],text='',weak=false,shown='req',most={};
@@ -5897,8 +6496,8 @@ if __name__ == "__main__":
 #| chk(p){const c=total(p,'c');return chks.filter(k=>none(p)||c.has(k)).map(k=>({id:k,label:k,code:1,n:c.get(k)||0,unit:'comparison',why:!T.some(x=>x.c===k)?'never ran':!caught['c'+k]&&M.length?'never noticed a mutation':''}))},
 #| cov(p){const viaReq=p.req||p.chk||p.mut,m=new Map(),src=viaReq?[...new Set(rowsOf(p).map(x=>x.r))].map(r=>RC[r]):(p.test?[p.test]:tests).map(t=>TC[t]);
 #|   for(const s of src)if(s)for(const [k,n] of s)if(!viaReq||!p.test||TC[p.test].has(k))m.set(k,(m.get(k)||0)+n);
-#|   return covs.filter(c=>none(p)||m.has(c.i)).map(c=>({id:c.id,g:c.g,label:c.label,n:m.get(c.i)||0,unit:viaReq?'verification':c.a?'time':'verification',why:c.a&&c.ok<c.all?`${c.all-c.ok} of ${c.all} distances ${c.none===c.all-c.ok?'never seen':'missing or rare'}`:''}))},
-#| mut(p){return mutsOf(p).map(m=>({id:m.id,g:m.file,label:`line ${m.line}`,sub:D.fault_text[m.kind]||(m.kind==='violation'?'deliberate violation':m.kind),now:m.now,st:m.st,why:m.st==='noticed'||m.st==='harmless'?'':'nobody noticed it'}))}};
+#|   return covs.filter(c=>none(p)||m.has(c.i)).map(c=>({id:c.id,g:c.g,label:c.label,n:m.get(c.i)||0,unit:viaReq?'verification':c.a?'time':'verification',why:c.third&&c.ok<c.all?'Missing or rare':c.a&&c.ok<c.all?`${c.all-c.ok} of ${c.all} distances ${c.none===c.all-c.ok?'never seen':'missing or rare'}`:''}))},
+#| mut(p){return mutsOf(p).map(m=>({id:m.id,g:m.file,label:`line ${m.line}`,sub:D.fault_text[m.kind]||(m.kind==='violation'?'deliberate violation':m.kind),now:m.now,st:m.st,why:m.st==='noresult'?'inconclusive':m.st==='noticed'||m.st==='harmless'?'':'nobody noticed it'}))}};
 #|const match=(k,x)=>(!weak||x.why)&&(!text||text.toLowerCase().split(/\s+/).filter(Boolean).every(w=>(x.id+' '+x.label+' '+(x.sub||'')+' '+(x.g||'')+' '+(k==='mut'?MK[x.id].old+' '+MK[x.id].now:'')).toLowerCase().includes(w)));
 #|const nameOf=(k,v)=>k==='req'?(v[0]==='§'?'Clause '+v.slice(1):v):k==='cov'?CK[v].label:k==='mut'?`${MK[v].file.split('/').pop()}:${MK[v].line}`:v;
 #|const exists=(k,v)=>k==='req'?(v[0]==='§'?D.spec.some(c=>'§'+c.clause===v):!!REQ[v]):k==='test'?tests.includes(v):k==='chk'?chks.includes(v):k==='cov'?!!CK[v]:!!MK[v];
@@ -5907,7 +6506,7 @@ if __name__ == "__main__":
 #|const small=matchMedia('(max-width:760px)'),flow=$('div',{class:'flow'}),says=$('p',{class:'now','aria-live':'polite'}),more5=$('div',{class:'picked'}),wrap=$('div'),seg=$('div',{class:'seg',role:'group','aria-label':'Filter'}),clear=$('button',{type:'button',class:'btn',hidden:true,on:{click:()=>{pick={};order=[];history.replaceState(null,'','#trace');draw()}}},'Clear the choice');
 #|const input=$('input',{type:'search',placeholder:'Search the five lists','aria-label':'Search the five lists',on:{input:e=>{text=e.target.value;draw()}}});
 #|for(const [v,t] of [[false,'Everything'],[true,'Only the weak points']])seg.append($('button',{type:'button','aria-pressed':String(v===weak),on:{click:e=>{weak=v;[...seg.children].forEach(b=>b.setAttribute('aria-pressed',String(b===e.currentTarget)));draw()}}},t));
-#|const MS={noticed:['ok','noticed'],harmless:['na','declared harmless']};
+#|const MS={noresult:['no','inconclusive'],noticed:['ok','noticed'],harmless:['na','declared harmless']};
 #|function column([k,title,one]){
 #|  const all=LISTS[k](but(pick,k)),rows=all.filter(x=>match(k,x)),size=k==='req'?D.reqs.length:k==='test'?tests.length:k==='chk'?chks.length:k==='cov'?covs.length:M.length,sel=pick[k],list=$('div',{class:'items',id:'l-'+k,tabindex:-1});
 #|  const cap=most[k]||150;let g=null;
@@ -5923,6 +6522,7 @@ if __name__ == "__main__":
 #|function sentence(){
 #|  if(!order.length)return !T.length?'Nothing was verified on this version yet: the links come with the first regression that passes.':`Everything meets at the requirement: ${many(tests.length,'test')} and ${many(chks.length,'checker')} verify ${many(D.reqs.length,'requirement')}, among ${N(L.pairs.length)} pairs of events and ${many(L.values.length,'configuration value')}, and ${N(M.filter(m=>m.st==='noticed').length)} of ${many(M.length,'mutation')} were noticed. `;
 #|  const rows=rowsOf(pick),mu=mutsOf(pick).filter(m=>m.st==='noticed').length,u=f=>new Set(rows.map(x=>x[f]).filter(Boolean)).size,n=rows.reduce((s,x)=>s+x.n,0),who=[...order].reverse().map(k=>nameOf(k,pick[k]));
+#|  if(pick.mut && MK[pick.mut].st==='noresult') return 'The measurement was inconclusive. Repeat it before judging the checker.';
 #|  if(pick.mut&&MK[pick.mut].st!=='noticed')return `${who.join(' + ')}: no check noticed this mutation, so nothing is linked to it.`;
 #|  if(!rows.length)return `${who.join(' + ')}: nothing links them on this version.`;
 #|  const r=u('r');return `${who.join(' + ')}: ${pick.req&&pick.req[0]!=='§'?'':many(r,'requirement')+', '}${many(u('t'),'test')}, ${many(u('c'),'checker')}`+(pick.cov?'':`, ${many(n,'comparison')} at the pins`)+(pick.mut?'.':`, ${mu?many(mu,'mutation')+' noticed':'no mutation noticed'}${pick.cov?' in what they verify':''}.`)}
@@ -5935,12 +6535,21 @@ if __name__ == "__main__":
 #|   return [`Clause ${c.clause}, ${c.title}`,fact(['Where it stands',[['verified','with all their evidence'],['partial','with evidence missing'],['none','not verified'],['open','with an open bug']].filter(([s])=>st(s)).map(([s,t])=>`${st(s)} ${t}`).join(', ')],['Weak points',jump('req',LISTS.req({}).filter(x=>x.why&&x.g===v).map(x=>x.id))]),$('a',{href:'#clause-'+c.clause},'Read the clause')]}
 #|  const r=REQ[v],lack=D.stepnames.filter(([k])=>['no','bad'].includes(r.steps[k][0]));return [`${v}, clause ${r.clause}`,$('p',null,r.says),fact(['In the specification',['“',tick(r.quote[0]),'”']],r.how&&['How it is checked',r.how],T.some(x=>x.r===v)&&['Never verified with',jump('cov',covs.filter(c=>!c.a&&!RC[v].has(c.i)).map(c=>c.id))],['What is missing',lack.length?lack.map(([k,t])=>r.steps[k][1]).map((t,i)=>[i?'; ':'',i?t:up(t)]):'nothing']),$('a',{href:'#'+v},'Its evidence, step by step')]},
 #| test(v){const rs=D.runs.filter(r=>r.test===v),ok=rs.filter(r=>r.status==='pass').length,cv=[...TC[v].keys()].filter(k=>k<np&&!tests.some(t=>t!==v&&TC[t].has(k))).map(k=>covs[L.values.length+k].id);
-#|  return [v,fact(['Runs',rs.length?`${N(rs.length)}, ${ok===rs.length?'all passed':N(rs.length-ok)+' did not pass'}, ${N(rs.reduce((s,r)=>s+r.cycles,0))} clock cycles`:'none on this version'],['Requirements that only this test verifies',jump('req',only('t',v,'r'))],['Pairs of events that only this test creates',jump('cov',cv,6)],['Mutations it was the first to notice',N(caught['t'+v])]),rs.length&&$('a',{href:'#tests?q='+encodeURIComponent(v)},'Inspect simulations'),cmd(`argos run ${v} --seed 1`)]},
+#|  return [v,fact(['Runs',rs.length?`${N(rs.length)}, ${ok===rs.length?'all passed':N(rs.length-ok)+' did not pass'}, ${N(rs.reduce((s,r)=>s+r.cycles,0))} clock cycles`:'none on this version'],['Requirements that only this test verifies',jump('req',only('t',v,'r'))],['Crossings that only this test creates',jump('cov',cv,6)],['Mutations it was the first to notice',N(caught['t'+v])]),rs.length&&$('a',{href:'#tests?q='+encodeURIComponent(v)},'Inspect simulations'),cmd(`argos run ${v} --seed 1`)]},
 #| chk(v){const w=L.where[v]||[];return [v,w.length?src(w):$('p',{class:'sub'},'The test bench does not name it.'),fact(['Requirements that only this checker verifies',jump('req',only('c',v,'r'))],['Mutations it noticed first',caught['c'+v]?N(caught['c'+v]):'none. Nobody knows yet whether it would complain'])]},
 #| cov(v){const c=CK[v],never=D.reqs.filter(r=>T.some(x=>x.r===r.id)&&!RC[r.id].has(c.i)).map(r=>r.id);
+#|  if(c.third){
+#|    const i=AT.get([c.a,c.b,c.third].join('='));
+#|    return [c.label,$('p',null,S(D.cells.count[i],'hit')+' across '+S(D.cells.runs[i],'simulation')+' · '+ST[D.cells.status[i]]),
+#|      $('a',{href:'#triples'},'All simultaneous triples')];
+#|  }
 #|  return c.a?[c.label,$('p',{class:'sub'},`${up(D.events[c.a]||c.a)}${c.a===c.b?'':'; '+(D.events[c.b]||c.b)}. How many times each distance was seen:`),timeTable(c.a,null,false,null,[c.b])]
 #|   :[c.label,fact(['Requirements never verified with it',jump('req',never)]),$('p',{class:'sub small'},'That is a hole only where the rule applies in this configuration.')]},
-#| mut(v){const m=MK[v],x=m.t?`argos run ${m.t} --seed ${m.seed} --fault ${v}${m.extra?` --args "${m.extra}"`:''}`:'argos explain '+v;
+#| mut(v){
+#|  const fault = unresolved.find(f=>f.key===v);
+#|  if(fault) return [v+' · Inconclusive',fault.why || 'No reliable verdict',cmd(retryFault(fault)),
+#|    $('a',{href:'#inconclusive'},'Review incomplete measurements')];
+#|  const m=MK[v],x=m.t?`argos run ${m.t} --seed ${m.seed} --fault ${v}${m.extra?` --args "${m.extra}"`:''}`:'argos explain '+v;
 #|  return [`${m.file}, line ${m.line}`,$('pre',{class:'src code diff'},$('span',{class:'o'},'- '+m.old+'\n'),$('span',{class:'w'},'+ '+m.now)),fact(['The mistake',up(D.fault_text[m.kind]||m.kind)],['Noticed by',m.st==='noticed'?[$('code',null,m.c),' in ',$('code',null,m.t),`, seed ${m.seed}`]:m.st==='harmless'?'nobody, and it was declared harmless':'nobody'],m.msg&&['What the checker said',m.msg.replace(/; rules applied before it.*$/,'')]),cmd(x)]}};
 #|function draw(){
 #|  const at=document.activeElement&&document.activeElement.closest('.col5')?[document.activeElement.closest('.col5').querySelector('.items').id,document.activeElement.dataset.id,document.activeElement.className]:null,top={};flow.querySelectorAll('.items').forEach(l=>top[l.id]=l.scrollTop);
@@ -5959,7 +6568,7 @@ if __name__ == "__main__":
 #|advice('trace',false,['Start from the feature you doubt','Choose its clause, then look at the last list. If no mutation of it was noticed, its checkers have proved little.'],
 #|  ['First does not mean only','A mutation is linked to the check and the test that noticed it first, because its run stops there. Others may see it too. A crossing reaches a mutation only through the requirement they share.'],
 #|  ['Before you remove a test','Choose it: the page lists what only this test verifies or creates.'],
-#|  ['What coverage means here','Events crossed in time and configurations, as Argos counts them at the pins. The covergroups and the code coverage of IMC are not in this page.'])}
+#|  ['What coverage means here','Events crossed in time and configurations, as Argos counts them at the pins. External coverage exports appear separately in Timing.'])}
 #|
 #|/* ---- tests */
 #|function simulationBrowser() {
@@ -6088,9 +6697,26 @@ if __name__ == "__main__":
 #|const kinds=Object.entries(D.kinds).sort((a,b)=>(TIME.includes(b[0])-TIME.includes(a[0]))||(b[1].detected+b[1].unnoticed)-(a[1].detected+a[1].unnoticed)),most=Math.max(1,...kinds.map(k=>k[1].detected+k[1].unnoticed+k[1].settled));
 #|const what={visible:'It changed the pins, and no check complained',absorbed:'It was exercised, but never reached the pins',unexercised:'No test created the situation'};
 #|const list=(fs,why)=>plain(['Where','In the design','With the mistake',why?'Why it is harmless':'Why nobody noticed'],fs.map(f=>[$('a',{href:'#trace?mut='+f.key},f.kind==='violation'?'violates '+f.req:`${f.file} line ${f.line}`),$('code',null,f.old),$('code',null,f.new),why?`${f.reason} (${f.settled}, ${f.settled_by})`:[what[f.status]||f.status,f.was&&$('span',null,'. ',$('b',null,'An earlier regression noticed it'),` (${f.was}): the tests find it only by luck.`)]]));
-#|put('detection',sect('noticed',F.counted?`${N(F.detected)} of ${N(F.counted)} mistakes made on purpose were noticed`:'No mistake was injected yet',
-#|  F.counted?`Small mistakes were made in a copy of the design, one at a time. When all the tests still pass, a real bug of the same kind would pass too.${D.trained?'':' These figures come from an earlier version: measure again before you quote them.'}${D.silent&&!D.silent.length?' With every mistake switched off, the copy changes its pins exactly as often as the design, changes that last no time included.':D.silent?` With every mistake switched off, ${listed(D.silent.map(x=>x[0]))} ${D.silent.length===1?'changes':'change'} more often in the copy, for no time: the values agree at every clock edge.`:''}`:'Until then, nobody knows whether the test bench would see a bug.',!F.counted&&cmd('argos train'),F.counted>0&&!D.trained&&cmd('argos train')),
-#| D.weak.length>0&&sect('weak',`The ${D.weak.length===1?'one':N(D.weak.length)} that nobody noticed`,'Each one shows a hole in the tests or in the checks.',list(D.weak,false)),
+#|const title = F.counted ? N(F.detected)+' of '+N(F.counted)+' faults detected' :
+#|  unresolved.length ? 'Fault measurements incomplete' : D.settled.length ? 'All measured faults set aside' : 'No faults injected yet';
+#|const explanation = [];
+#|if(F.counted) explanation.push('Each fault was injected into a copy of the design and tested against the regression.');
+#|if(!D.trained && F.counted) explanation.push('Measurements are incomplete or out of date. Rerun the campaign before quoting this rate.');
+#|if(D.silent) explanation.push(D.silent.length ?
+#|  'With injection off, the copy differs between clock edges on '+listed(D.silent.map(x=>x[0]))+'.' :
+#|  'With injection off, the pin transition counts match the design.');
+#|const pending = unresolved.length && sect('inconclusive',S(unresolved.length,'inconclusive measurement'),
+#|  'These faults are excluded from the detection rate. Inspect the simulator logs before retrying.',
+#|  unresolved.map(f=>$('article',{class:'measurement'},
+#|    $('h3',null,$('a',{href:'#trace?mut='+encodeURIComponent(f.key)},f.key),
+#|      f.sealed ? ' · '+f.req : ' · '+f.file+' line '+f.line),
+#|    $('p',null,f.why || 'No reliable verdict'),
+#|    f.test && $('p',{class:'sub small'},f.test+' · Seed '+f.seed),
+#|    cmd(retryFault(f)))));
+#|put('detection',sect('noticed',title,explanation.join(' '),
+#|  !D.trained && (!unresolved.length || unresolved.some(f=>!f.sealed)) && cmd('argos train')),
+#| pending,
+#| missed.length>0&&sect('weak',S(missed.length,'undetected fault'),'Check the stimulus and the comparisons at the pins.',list(missed,false)),
 #| sect('exam','The blind exam',null,$('div',{class:'empty'},ex?[$('p',null,$('b',null,`${N(ex.detected)} of ${N(ex.n)} new faults were noticed on ${ex.date}, ${pc(ex.detected,ex.n)}.`),` With 95 % confidence, at least ${(100*ex.at_least).toFixed(1)} % of such faults would be.`),$('p',null,ex.current?'It was taken on this version.':'The design or the test bench changed since. It must be taken again.')]:
 #|   [$('p',null,$('b',null,'Not taken yet.')),$('p',null,'The agents have seen the mistakes above, so that rate flatters them. The exam uses faults that nobody has seen, once. The script opens it when nothing else is left to do.')]),
 #|  D.exams.length>1&&plain(['Exam','Date','Noticed','Rate','At least, with 95 % confidence','In time'],D.exams.slice(-8).map(e=>[e.id,e.date,`${N(e.detected)} of ${N(e.n)}`,pc(e.detected,e.n),(100*e.at_least).toFixed(1)+' %',e.temporal.join(' of ')]),[2,3,4,5])),
@@ -6100,7 +6726,7 @@ if __name__ == "__main__":
 #|    $('div',{class:'num'},`${N(v.detected)} of ${N(v.detected+v.unnoticed)}`)])),
 #|  $('div',{class:'key'},$('span',null,$('i',{style:'background:var(--good)'}),'noticed'),$('span',null,$('i',{style:'background:var(--bad)'}),'not noticed'),$('span',null,$('i',{style:'background:var(--none)'}),'declared harmless')),
 #|  D.settled.length>0&&$('details',null,$('summary',null,`The ${S(D.settled.length,'fault')} declared harmless, with the reason`),list(D.settled,true))));
-#|advice('detection',true,D.weak.some(f=>f.was)&&['Lost since the last time','A mistake that was noticed once and is not any more points at a situation that no test creates on purpose. Make it happen every time.','argos weak'],D.weak.length>0&&['Each one is a clue','Do not write a test for that one fault. Ask which situation is missing, and add an operation that creates it.',!D.weak.some(f=>f.was)&&'argos weak'],
+#|advice('detection',true,missed.some(f=>f.was)&&['Lost since the last time','A mistake that was noticed once and is not any more points at a situation that no test creates on purpose. Make it happen every time.','argos weak'],missed.length>0&&['Each one is a clue','Do not write a test for that one fault. Ask which situation is missing, and add an operation that creates it.',!missed.some(f=>f.was)&&'argos weak'],
 #|  ['Set a trap yourself','Break a copy of an RTL file without telling anyone. Argos says whether it sees the difference, in which test and by which check.','argos challenge <file>'],
 #|  D.settled.length>0&&['Harmless is a claim',`${S(D.settled.length,'fault')} left the count because somebody argued that they change nothing. You decide whether that is true.`,'argos decide settled'],
 #|  ['A high rate is not a proof','Injected mistakes are small and local. A case that the designer forgot has no line to break.'])}
@@ -6154,7 +6780,7 @@ if __name__ == "__main__":
 #|  ['Try to break each reason','Think of a reset in the middle, an access to another slave, an extreme value.'],['Ten cards, then a pause','Nobody reads fifty of them well in a row. What you have decided is kept.'])}
 #|
 #|/* ---- help */
-#|put('help',$('section',{id:'words'},$('h2',null,'The words of this page'),plain(['Word','What it means'],[['Requirement','One sentence of the specification that can be verified, quoted word for word.'],['Crossing','Two events at a given distance, in clock cycles. For example a write in the same cycle as a flush.'],
+#|put('help',$('section',{id:'words'},$('h2',null,'The words of this page'),plain(['Word','What it means'],[['Requirement','One sentence of the specification that can be verified, quoted word for word.'],['Crossing','Two events at a given distance in cycles, or three distinct events at once when enabled.'],
 #|   ['Injected mistake, or mutation','A small error made on purpose in a copy of the design, to see whether a test fails.'],['Blind exam','The same with new faults that no agent has seen. It is the only rate worth quoting.'],['Attack','A search for bugs in one piece of the RTL, from one angle: a collision, a limit, an interruption.'],
 #|   ['Declared harmless','An injected mistake that nobody can see from outside, with an argument that a person accepts.'],['Version','The fingerprint of the design and of the test bench. When one of them changes, the evidence starts from zero.']].map(([a,b])=>[$('b',null,a),b]))),
 #| sect('limits','What this evidence does not cover',null,$('ul',{class:'limits'},
@@ -6201,6 +6827,7 @@ if __name__ == "__main__":
 #|from .faults import KINDS
 #|from .hunt import ANGLES, Hunt
 #|from .ledger import today
+#|from .sim import digest
 #|from .result import Result, moment, replay, seen, ticket
 #|
 #|HERE = os.path.dirname(os.path.abspath(__file__))
@@ -6263,11 +6890,16 @@ if __name__ == "__main__":
 #|            states.setdefault(state, []).extend((at[cell], n))
 #|    kinds = {}
 #|    for f in c.faults:
+#|        if f["status"] == "noresult":
+#|            continue
 #|        k = kinds.setdefault(f["kind"], {"detected": 0, "unnoticed": 0, "settled": 0})
 #|        k["settled" if f.get("settled") else "detected" if f["status"] == DETECTED else "unnoticed"] += 1
 #|    h = Hunt(cfg)
 #|    board, hc = h.board(), s.hunts
-#|    snap = {"what": "snapshot", "date": today(), "time": int(time.time()), "requirements": len(reqs),
+#|    snap = {"rtl": digest(cfg.rtl_files(), cfg.root), "stamp": st.stamp, "verdict": s.verdict,
+#|            "masked": sorted(b["id"] for b in s.open if b.get("masked")),
+#|            "current_faults": c.trained, "coverage": s.coverage["sha256"] if s.coverage["rows"] else None,
+#|            "passed": s.runs["pass"], "simulations": len(st.runs), "what": "snapshot", "date": today(), "time": int(time.time()), "requirements": len(reqs),
 #|            "verified": len([j for j in s.judged if j["state"] == "verified"]), "crossed": s.cross["done"], "possible": s.cross["possible"],
 #|            "detected": s.faults["detected"], "counted": s.faults["counted"], "attacks": hc["once"], "attacks_all": hc["cells"],
 #|            "bugs": len([b for b in c.bugs if b["status"] != "rejected"]), "closed": len([b for b in c.bugs if b["status"] == "fixed"]),
@@ -6290,8 +6922,9 @@ if __name__ == "__main__":
 #|        "stepnames": result.STEPS, "spec": text_of_the_spec(c.rq), "reqs": reqs,
 #|        "cards": cards, "back": back, "decided": s.decisions - s.decide, "decisions": s.decisions,
 #|        "events": dict((n, v["says"]) for n, v in cr.events.items()), "base": base,
-#|        "cells": {"names": cells, "count": [ev.cells.get(n, 0) for n in cells], "status": [c.table[n][0] for n in cells],
+#|        "cells": {"names": cells, "runs": [ev.cell_runs.get(n, 0) for n in cells], "count": [ev.cells.get(n, 0) for n in cells], "status": [c.table[n][0] for n in cells],
 #|                  "why": [reasons.index(why[n]) if why.get(n) else -1 for n in cells]}, "reasons": reasons,
+#|        "coverage": s.coverage, "triples": cr.triples,
 #|        "cross": s.cross, "need": [cr.need, cr.need_runs], "states": cr.states, "in_state": states, "moves": sorted(ev.moves.items()),
 #|        "runs": list(s.simulations()), "counts": s.runs, "cycles": ev.cycles, "checks": sum(j["n"] for j in s.judged),
 #|        "strange": [{"sig": k, "msg": v[0], "runs": len(v[1]), "bug": v[2], "replay": "python3 -m " + st.replay(v[1][0])} for k, v in s.signatures.items()],
@@ -6300,9 +6933,9 @@ if __name__ == "__main__":
 #|        "silent": ([x.get("silent") for x in past if x.get("what") == "training"] or [None])[-1],
 #|        "unread": [[os.path.relpath(f, cfg.root), l] for f, l, _ in skipped],
 #|        "settled": [dict((x, f.get(x)) for x in ("key", "file", "line", "kind", "old", "new", "settled", "reason", "settled_by"))
-#|                    for f in c.faults if f.get("settled")],
-#|        "weak": [dict((x, f.get(x)) for x in ("key", "file", "line", "kind", "old", "new", "status", "req", "was"))
-#|                 for f in c.faults if f["status"] != DETECTED and not f.get("settled")],
+#|                    for f in c.faults if f.get("settled") and f["status"] != "noresult"],
+#|        "weak": [dict((x, f.get(x)) for x in ("key", "file", "line", "kind", "old", "new", "status", "req", "was", "why", "test", "seed", "sealed"))
+#|                 for f in c.faults if f["status"] == "noresult" or (f["status"] != DETECTED and not f.get("settled"))],
 #|        "links": links.collect(cfg, c, base), "exams": [dict(e, current=e.get("stamp") == st.stamp) for e in s.exams],
 #|        "bugs": bugs, "questions": c.questions,
 #|        "hunts": {"units": [{"id": u["id"], "where": "%s, lines %d to %d" % (u["file"], u["from"], u["to"]) if u["to"] else u["file"],
@@ -6751,7 +7384,9 @@ if __name__ == "__main__":
 #|        c = self.case = case or Case(cfg)
 #|        self.judged = [c.judge(r) for r in c.rq.all]
 #|        self.cross, self.runs, self.faults = count(c.table), c.st.count(), summary(c.faults)
-#|        self.hunts = Hunt(cfg).coverage()
+#|        hunt = Hunt(cfg)
+#|        self.hunts = hunt.coverage()
+#|        self.unresolved = len(hunt.undecided())
 #|        self.exams = c.led.completed_exams()
 #|        self.open = [b for b in c.bugs if b["status"] in OPEN_BUG]
 #|        self.questions = [q for q in c.questions if q["status"] == "open"]
@@ -6764,6 +7399,8 @@ if __name__ == "__main__":
 #|        self.items = dict((g, len(ap.items(g))) for g in GATES)
 #|        self.decide = sum(self.wait.values()) + len(self.questions)
 #|        self.decisions = sum(self.items.values()) + len(c.questions)
+#|        from .coverage import current
+#|        self.coverage = current(cfg, c.st.stamp)
 #|        self.proof = self._proof()
 #|        self.tasks = tasks(cfg, 99, c.st)
 #|        self.left = self._left()
@@ -6804,6 +7441,8 @@ if __name__ == "__main__":
 #|        ex = self.exams[-1] if self.exams else None
 #|        now = bool(ex and ex.get("stamp") == c.st.stamp)
 #|        old = bool(c.faults) and not c.trained
+#|        refused = sum(len(items) for items in self.refused.values())
+#|        incomplete = F["counts"].get("noresult", 0)
 #|
 #|        def row(ident, ask, short, a, b, said, limit, to, state=None, value=None):
 #|            return {"id": ident, "ask": ask, "short": short, "have": a, "all": b, "said": said, "limit": limit, "to": to,
@@ -6814,14 +7453,15 @@ if __name__ == "__main__":
 #|                k = "a second reading" if "second reading" in m else "a mistake that was noticed" if "violation" in m else \
 #|                    "crossings in time" if "crossings" in m else "an answer to a question" if "answer" in m else "the end of a bug" if "open" in m else "a check"
 #|                lack[k] = lack.get(k, 0) + 1
-#|        return [
+#|        proofs = [
 #|            row("read", "Was the whole specification read?", "specification read", total - len(gaps), total,
 #|                "%s of text became %s. %d hold no requirement, each with a reason." % (times(total - len(gaps), "piece"), times(len(c.rq.all), "requirement"), aside),
 #|                "A script checks that every quote exists in the document. It cannot tell whether the sentence was understood: that is the job of the second reader, and yours.",
 #|                "spec", state="old" if changed else None, value="reimport " + ", ".join(changed) if changed else None),
-#|            row("accepted", "Did a person accept it?", "accepted by a person", self.decisions - self.decide, self.decisions,
+#|            row("accepted", "Did a person accept it?", "accepted by a person", self.decisions - self.decide - refused, self.decisions,
 #|                "%s: how the text was read, what was declared impossible or harmless, and the open questions." % times(self.decisions, "decision").capitalize(),
-#|                "Agents cannot take these decisions, and a mistake here stays invisible everywhere else.", "decide"),
+#|                "Agents cannot take these decisions, and a mistake here stays invisible everywhere else.", "decide",
+#|                state="bad" if refused else None, value=times(refused, "refusal") + " to resolve" if refused else None),
 #|            row("evidence", "Does each requirement have all its evidence?", "requirements with all their evidence", full, len(self.judged),
 #|                "%d of %d were verified at the pins on this version, in %s and %s clock cycles.%s" % (
 #|                    n, len(self.judged), times(len(c.st.runs), "simulation"), n_(c.st.ev.cycles),
@@ -6830,27 +7470,45 @@ if __name__ == "__main__":
 #|            row("time", "In every circumstance, or only once?", "events crossed in time", x["done"], x["possible"],
 #|                "Two events at a given distance, from the same cycle to five cycles apart. Each crossing counts when it was seen %s in %s." % (
 #|                    times(c.cr.need, "time"), times(c.cr.need_runs, "simulation")),
-#|                "Pairs are covered one by one. Three events together are only tried at random.", "timing"),
+#|                "Also requires three distinct base events in the same cycle." if c.cr.triples else
+#|                "Pair targets only. Enable triples in [crossings] for systematic three-event coverage.", "timing",
+#|                state="bad" if x["wrong"] else None,
+#|                value="%d seen despite being declared impossible" % x["wrong"] if x["wrong"] else None),
 #|            row("noticed", "Would a mistake be noticed?", "injected mistakes noticed", F["detected"], F["counted"],
 #|                "Small mistakes were made on purpose in a copy of the design, one at a time. %s of %s made a test fail.%s" % (
 #|                    n_(F["detected"]), n_(F["counted"]), " Some measurements are incomplete or out of date." if old else ""),
 #|                "Injected mistakes are small and local. They cannot imitate a case that the designer forgot.", "detection",
-#|                state="old" if old and F["counted"] else None),
+#|                state="no" if incomplete else "old" if old and F["counted"] else None,
+#|                value="%d without a verdict" % incomplete if incomplete else None),
 #|            row("attacked", "Did somebody look for bugs in the code?", "attacks made on the RTL", H["once"], H["cells"],
 #|                "One attack is one piece of logic from one angle, such as a collision or a limit. %s by two different hunters." % (
 #|                    "%d were made" % H["twice"] if H["twice"] else "None was made"),
-#|                "An attack that finds nothing says what was tried, not that nothing is there.", "bugs"),
+#|                "An attack that finds nothing says what was tried, not that nothing is there.", "bugs",
+#|                state="part" if self.unresolved else None,
+#|                value=times(self.unresolved, "open suspicion") if self.unresolved else None),
 #|            row("closed", "Are the bugs closed?", "bugs closed", len(real) - len(self.open), len(real),
 #|                "%s found so far, %d still open." % (times(len(real), "bug").capitalize(), len(self.open)) if real else "No bug was found so far.",
 #|                "Each bug has a test that fails twice in the same way. It stays in every regression once the bug is corrected.", "bugs",
 #|                state="bad" if self.open else "ok" if c.st.runs else "no", value=None if real else "none found" if c.st.runs else "nothing has run"),
-#|            row("exam", "Does it pass a blind exam?", "blind exam on this version", 1 if now else 0, 1,
+#|            row("exam", "Was the blind exam measured on this version?", "blind exam on this version", 1 if now else 0, 1,
 #|                "%d of %d faults that nobody had seen were noticed on %s: with 95 %% confidence, at least %.1f %% of such faults would be.%s" % (
 #|                    ex["detected"], ex["n"], ex["date"], 100 * ex["at_least"], "" if now else " The design or the test bench changed since.") if ex else
 #|                "Not yet. The scripts refuse it until everything above is done, because its faults can be used only once.",
 #|                "The one rate worth quoting: nobody could prepare for these faults.", "detection",
-#|                state="ok" if now else "old" if ex else "no", value="passed" if now else "out of date" if ex else "not yet"),
+#|                state="ok" if now else "old" if ex else "no",
+#|                value="%d of %d detected" % (ex["detected"], ex["n"]) if now else "out of date" if ex else "not yet"),
 #|        ]
+#|
+#|        cov = self.coverage
+#|        if cov["goals"]:
+#|            required = [r for r in cov["rows"] if r["goal"]]
+#|            proofs.append(row("coverage", "Did the exported coverage meet its targets?", "External coverage",
+#|                              sum(not r["below"] for r in required), len(required) + len(cov["missing"]),
+#|                              "Each imported scope is checked separately. Missing metrics: " + (", ".join(cov["missing"]) or "none"),
+#|                              "The export must include all intended scopes. These counts cannot establish functional correctness.",
+#|                              "timing", state="old" if cov["stale"] else None,
+#|                              value="out of date" if cov["stale"] else None))
+#|        return proofs
 #|
 #|    def _left(self):
 #|        out = dict((g, []) for g, _ in GROUPS)
@@ -6867,9 +7525,15 @@ if __name__ == "__main__":
 #|        where = {"reader": "spec", "second-reader": "spec", "oracle": "spec", "hunter": "bugs", "skeptic": "bugs", "saboteur": "spec", "stimulus": "timing"}
 #|        for t in self.tasks:
 #|            if t.who == "person":
+#|                if t.todo == ["argos coverage stamp"]:
+#|                    out["you"].append({"text": t.title, "to": "coverage", "do": t.todo})
 #|                continue
 #|            do = [x for x in t.todo if x.startswith("argos ")][:1]
 #|            target = "tests?status=none" if "argos retry" in do else where.get(t.who, "detection")
+#|            if "argos coverage show" in do:
+#|                target = "coverage"
+#|            if "argos cross go" in do:
+#|                target = "timing"
 #|            out["machine" if t.who == "script" else "agents"].append(
 #|                {"text": t.title, "do": do, "who": t.who if t.who != "script" else None, "to": target})
 #|        return [[g, out[g]] for g, _ in GROUPS if out[g]]
@@ -6902,8 +7566,9 @@ if __name__ == "__main__":
 #|            return "incomplete", "Nothing is proven yet on this version", [
 #|                "The design or the test bench changed, or no regression has run. Older results do not count any more."]
 #|        if bad:
-#|            title = "Not ready: %d of %d proofs are missing" % (len(bad), len(self.proof))
-#|            return "incomplete", title, [rest or "See what is left below."]
+#|            title = "Not ready: %d of %d proofs %s missing" % (len(bad), len(self.proof), "is" if len(bad) == 1 else "are")
+#|            reasons = [p["ask"] + " " + p["value"] + "." for p in bad]
+#|            return "incomplete", title, [rest] if rest else reasons
 #|        return "ready", "Ready for your signature", [
 #|            "All the evidence that this flow can give is there, on this version. Nobody can prove that no bug is left: read what the evidence does not say."]
 #|
@@ -6920,8 +7585,8 @@ if __name__ == "__main__":
 #|            out.append("each of the %d requirements was verified at the pins" % n)
 #|        elif n:
 #|            out.append("%d of %d requirements were verified at the pins" % (n, len(self.judged)))
-#|        if x["possible"] and x["done"] == x["possible"]:
-#|            out.append("all %s crossings of two events in time were seen" % n_(x["possible"]))
+#|        if x["possible"] and x["done"] == x["possible"] and not x["wrong"]:
+#|            out.append("all %s event crossings in time were seen" % n_(x["possible"]))
 #|        if F["counted"]:
 #|            out.append("%s of %s mistakes made on purpose were noticed%s" % (n_(F["detected"]), n_(F["counted"]), "" if c.trained else ", measurements incomplete or out of date"))
 #|        return out
@@ -6957,6 +7622,10 @@ if __name__ == "__main__":
 #|        out += ["| Question | Answer | |", "|---|---|---|"]
 #|        sign = {"ok": "yes", "part": "partly", "no": "no", "bad": "no", "old": "on an earlier version"}
 #|        out += ["| %s | %s | %s |" % (p["ask"], sign[p["state"]], p["value"]) for p in self.proof]
+#|        cov = self.coverage
+#|        if cov["rows"] or cov["stale"]:
+#|            out += ["", "## External coverage", "", "Previous version" if cov["stale"] else
+#|                    "%d measurements, %d below target" % (len(cov["rows"]), sum(r["below"] for r in cov["rows"]))]
 #|        if self.left:
 #|            out += ["", "## What is left", ""]
 #|            names = dict(GROUPS)
@@ -6983,6 +7652,7 @@ if __name__ == "__main__":
 #|                 "masked": bool(b.get("masked")), "replay": replay(b), "report": "index.html#" + b["id"]} for b in self.open]
 #|        return {"name": self.cfg.name, "date": today(), "title": self.title, "why": self.why, "holds": self.holds,
 #|                "proof": self.proof, "left": self.left, "ready": self.ready, "verdict": self.verdict,
+#|                "coverage": self.coverage, "crossings": self.cross,
 #|                "stamp": self.case.st.stamp, "counts": self.runs, "open_bugs": bugs,
 #|                "problems": [r for r in self.simulations() if r["status"] != "pass"]}
 #|
@@ -7046,11 +7716,10 @@ if __name__ == "__main__":
 #|import base64
 #|import json
 #|import os
-#|import re
 #|import time
 #|import zlib
 #|
-#|from .campaign import DETECTED, Campaign
+#|from .campaign import DETECTED, Campaign, keep_settlement, record_fault
 #|from .cfg import Stop, say
 #|from .ledger import Ledger, today
 #|from .req import Requirements
@@ -7217,17 +7886,10 @@ if __name__ == "__main__":
 #|                            who.append((r["key"], p))
 #|                got = self.camp.sim.run(name, jobs, "violations", keep=False, typical_s=usual,
 #|                                        limit=max(30, int(20 * usual))) if jobs else []
+#|                if len(got) != len(who):
+#|                    raise Stop("incomplete violation batch: check the simulator logs")
 #|                for (k, p), x in zip(who, got):
-#|                    old, at = result.get(k, {}), {"test": p[0], "seed": p[1], "extra": p[2]}
-#|                    if old.get("status") == DETECTED:
-#|                        continue
-#|                    if x.status in ("fail", "hang"):
-#|                        m = re.match(r"\[([\w.\-/]+)\]", x.msg or "")
-#|                        result[k] = dict(at, status=DETECTED, by=x.id, caught_req=m.group(1) if m else None, msg=(x.msg or "")[:160])
-#|                    elif x.status == "pass" and x.pins != p[3]:
-#|                        result[k] = dict(at, status="visible")
-#|                    elif x.status == "pass" and "status" not in old:
-#|                        result[k] = dict(at, status="absorbed")
+#|                    record_fault(result, k, p, x, "caught_req")
 #|                left = dict((k, v) for k, v in left.items() if v and result.get(k, {}).get("status") != DETECTED)
 #|                if not left:
 #|                    break
@@ -7239,10 +7901,7 @@ if __name__ == "__main__":
 #|            row = {"key": r["key"], "kind": "violation", "stamp": state.stamp, "req": r["req"], "file": os.path.relpath(r["file"], self.cfg.root),
 #|                   "module": "", "unit": "", "line": 0, "old": "", "new": "", "runs": len(pool), "date": today(), "sealed": True}
 #|            row.update(result.get(r["key"], {"status": "noresult"}))
-#|            old = known.get(r["key"], {})
-#|            for k in ("settled", "reason", "settled_by"):
-#|                if k in old:
-#|                    row[k] = old[k]
+#|            keep_settlement(row, known.get(r["key"], {}))
 #|            known[r["key"]] = row
 #|            out.append(row)
 #|        self.led.save("faults", [r for _, r in sorted(known.items())])
@@ -7551,12 +8210,13 @@ if __name__ == "__main__":
 #|
 #|from .cfg import Stop, say
 #|from .farm import Farm
+#|from .pins import expand_ports
 #|
 #|HERE = os.path.dirname(os.path.abspath(__file__))
 #|
 #|# First match wins. Group 'id' names the checker, 'msg' says what happened.
 #|FAILURES = [re.compile(p, re.M) for p in (
-#|    r"^UVM_(?:ERROR|FATAL)(?! *:) .*? \[(?P<id>[^\]]+)\] (?P<msg>.*)$",
+#|    r"^(?P<uvm>UVM_(?:ERROR|FATAL))(?! *:) .*? \[(?P<id>[^\]]+)\] (?P<msg>.*)$",
 #|    r"^\S*xmsim: \*E,ASRTST \((?P<where>[^)]*)\): (?:\(time [^)]*\) )?Assertion (?P<id>\S+) (?P<msg>.*)$",
 #|    r"^(?:\[\d+\] )?%Error: (?P<where>\S+): Assertion failed in (?P<id>\S+?):? (?P<msg>.*)$",
 #|    r"^(?:\S*xm\w+): \*(?P<id>[EF],\w+) ?(?P<msg>.*)$",
@@ -7585,10 +8245,19 @@ if __name__ == "__main__":
 #|    def __init__(self, d):
 #|        self.dir, self.status, self.why = d, "none", ""
 #|        self.id = self.msg = self.sig = None
+#|        self.check_failed = False
 #|        self.checks, self.pins, self.seen, self.cycles, self.moves = {}, None, [], 0, {}
 #|
 #|    def short(self):
 #|        return {"status": self.status, "id": self.id, "sig": self.sig, "msg": (self.msg or "")[:300], "why": self.why}
+#|
+#|    def fault_verdict(self):
+#|        """A simulator failure alone cannot establish that the bench caught a fault."""
+#|        if self.status == "fail" and self.check_failed:
+#|            return "detected"
+#|        if self.status == "pass" and self.pins:
+#|            return "pass"
+#|        return "noresult"
 #|
 #|
 #|def signature(ident, msg):
@@ -7607,11 +8276,12 @@ if __name__ == "__main__":
 #|    widths = {"C": 4, "X": 2, "S": 2, "T": 2, "R": 3, "G": 3, "A": 2, "N": 1}
 #|    ev = {k: [] for k in widths}
 #|    ev["N"] = None
+#|    seen = set()
 #|    with open(path, errors="replace") as f:
 #|        for line in f:
 #|            line = line.rstrip()
 #|            if line == "END":
-#|                return ev if ev["N"] is not None else None
+#|                return ev if ev["N"] is not None and not f.read().strip() else None
 #|            kind, _, value = line.partition(" ")
 #|            if kind not in widths:
 #|                continue
@@ -7621,14 +8291,33 @@ if __name__ == "__main__":
 #|            counters = fields[-2:] if kind == "C" else fields[-1:]
 #|            if not all(n.isdecimal() and len(n) <= 20 for n in counters):
 #|                return None
-#|            if kind in ("R", "X") and not re.fullmatch(r"[^=>:]+(?:=[^=>:]+|>[^=>:]+:[^=>:]+)", fields[-2]):
+#|            # finish() writes one aggregate per key. A repeated row would
+#|            # make a single simulation count as several independent runs.
+#|            names = fields[:-len(counters)]
+#|            key = (kind, tuple(names))
+#|            if key in seen or any(not item.strip() for item in names):
+#|                return None
+#|            seen.add(key)
+#|            if kind == "C" and int(fields[3]) > int(fields[2]):
+#|                return None
+#|            if kind != "N" and not int(counters[0]):
+#|                return None
+#|            if kind in ("R", "X") and not re.fullmatch(r"[^=>:]+(?:(?:=[^=>:]+){1,2}|>[^=>:]+:[^=>:]+)", fields[-2]):
 #|                return None
 #|            if kind == "N":
-#|                if ev["N"] is not None:
-#|                    return None
 #|                ev["N"] = int(value)
 #|            else:
 #|                ev[kind].append(fields)
+#|    return None
+#|
+#|
+#|def pin_signature(text):
+#|    """Only a complete, unambiguous hexadecimal signature can be compared."""
+#|    values = set(re.findall(r"^ARGOS_PINS[ \t]+(.*)$", text, re.M))
+#|    if len(values) == 1:
+#|        value = values.pop().strip()
+#|        if re.fullmatch(r"[0-9a-fA-F]+", value):
+#|            return value.lower()
 #|    return None
 #|
 #|
@@ -7649,8 +8338,7 @@ if __name__ == "__main__":
 #|        return r
 #|    r.seen = [int(x) for x in re.findall(r"^ARGOS_SEEN (\d+)", text, re.M)]
 #|    r.moves = dict((int(i), int(n)) for i, n in re.findall(r"^ARGOS_MOVES (\d+) (\d+)", text, re.M))
-#|    m = re.search(r"^ARGOS_PINS ([0-9a-f]+)", text, re.M)
-#|    r.pins = m.group(1) if m else None
+#|    r.pins = pin_signature(text)
 #|    ev = read_evidence(os.path.join(d, "evidence.txt"))
 #|    if ev:
 #|        r.cycles = ev["N"]
@@ -7663,13 +8351,17 @@ if __name__ == "__main__":
 #|        for m in p.finditer(text):
 #|            if first is None or m.start() < first[0]:
 #|                g = m.groupdict()
-#|                first = (m.start(), g.get("id") or "ERROR", (g.get("msg") or "").strip())
+#|                msg = (g.get("msg") or "").strip()
+#|                # The assertion patterns capture a source location. Argos UVM
+#|                # checks prefix their message with the requirement identifier.
+#|                check = bool(g.get("where") or (g.get("uvm") and re.match(r"\[REQ-[\w.\-/]+\]", msg)))
+#|                first = (m.start(), g.get("id") or "ERROR", msg, check)
 #|            break
 #|    if INFRA.search(text) and not (first and first[1] not in ("ERROR",) and "UVM" in text):
 #|        r.why = "tool or farm problem: " + INFRA.search(text).group(0)
 #|        return r
 #|    if first:
-#|        r.status, r.id, r.msg = "fail", first[1], first[2]
+#|        r.status, r.id, r.msg, r.check_failed = "fail", first[1], first[2], first[3]
 #|        r.sig = signature(r.id, r.msg)
 #|        return r
 #|    if code in (124, 137):
@@ -7683,6 +8375,7 @@ if __name__ == "__main__":
 #|        if bad:
 #|            req, r.id = name.split("|", 1)
 #|            r.status, r.msg = "fail", "[%s] evidence records %d failed checks" % (req, bad)
+#|            r.check_failed = True
 #|            r.sig = signature(r.id, r.msg)
 #|            return r
 #|    summary = re.search(r"^(UVM_FATAL|UVM_ERROR)\s*:\s*(0*[1-9]\d*)\s*$", text, re.M)
@@ -7765,16 +8458,15 @@ if __name__ == "__main__":
 #|        """One observer per port, bound to the top: the design is not modified."""
 #|        c = self.cfg
 #|        valid = dict(c.p.items("valid")) if c.p.has_section("valid") else {}
-#|        unknown = [k for k in valid if k not in [p["name"] for p in ports]]
+#|        names = {p[key] for p in ports for key in ("name", "root") if key in p}
+#|        unknown = sorted(set(valid) - names)
 #|        if unknown:
 #|            raise Stop("[valid]: %s is not a pin of %s" % (unknown[0], c.top))
 #|        with open(path, "w") as f:
 #|            f.write("// generated: observes every pin of %s\n" % c.top)
 #|            for i, p in enumerate(ports):
-#|                if p["type"] == "user" and p["dir"] == "interface" or p["unpacked"]:
-#|                    f.write("// %s is not observed (interface or unpacked array)\n" % p["name"])
-#|                    continue
-#|                value = "(%s) ? %s : '0" % (valid[p["name"]], p["name"]) if p["name"] in valid else p["name"]
+#|                gate = valid.get(p["name"], valid.get(p.get("root")))
+#|                value = "(%s) ? %s : '0" % (gate, p["name"]) if gate else p["name"]
 #|                f.write("bind %s argos_pin #(.IDX(%d), .W($bits(%s)), .OUT(%d)) argos_pin_%d (.clk(%s), .v(%s));\n" % (
 #|                    c.top, i, p["name"], p["dir"] == "output", i, c.clock, value))
 #|            f.write("bind %s argos_pin_end argos_pin_end_i ();\n" % c.top)
@@ -7784,7 +8476,7 @@ if __name__ == "__main__":
 #|        for f in self.cfg.rtl_files():
 #|            for m in Reader(open(f, errors="replace").read(), self.cfg.words("project", "defines")).modules:
 #|                if m.name == self.cfg.top:
-#|                    return m.ports
+#|                    return expand_ports(self.cfg, m.ports)
 #|        raise Stop("module %s not found in the RTL files" % self.cfg.top)
 #|
 #|    def prepare(self, name, replace=None):
@@ -7878,6 +8570,8 @@ if __name__ == "__main__":
 #|    def command(self, name, d, test, seed, extra=""):
 #|        args = "+UVM_TESTNAME=%s +ARGOS_EVIDENCE=%s %s" % (test, os.path.join(d, "evidence.txt"),
 #|                                                           extra.replace("{ledger}", self.cfg.ledger))
+#|        if self.cfg.flag("crossings", "triples"):
+#|            args += " +ARGOS_TRIPLES"
 #|        return self.cfg.command("sim", "run", build=os.path.join(self.cfg.work, "build", name), dir=d,
 #|                                log=os.path.join(d, "run.log"), test=test, seed=seed, args=args)
 #|
@@ -7899,11 +8593,13 @@ if __name__ == "__main__":
 #|            positions.append(len(out))
 #|            out.append(None)
 #|        codes = self.farm.run(jobs, label, limit or self.limit, typical_s)
+#|        if len(codes) != len(jobs):
+#|            raise Stop("incomplete %s batch: expected %d return codes, received %d" % (label, len(jobs), len(codes)))
 #|        for pos, (d, _), code in zip(positions, jobs, codes):
 #|            out[pos] = verdict(d, code, self.need_evidence)
 #|        if not keep:
 #|            for r in out:
-#|                if r.status != "none":
+#|                if r.fault_verdict() != "noresult":
 #|                    shutil.rmtree(r.dir, ignore_errors=True)
 #|        return out
 #|
@@ -8023,7 +8719,7 @@ if __name__ == "__main__":
 #|
 #|## In one minute
 #|
-#|Argos looks for bugs in a digital block, then shows why a quiet result can be trusted. It does not steer by coverage: coverage says that a situation happened, not that a mistake would have been noticed.
+#|Argos looks for bugs in a digital block, then shows why a quiet result can be trusted. Imported coverage can guide stimulus. A covered event alone does not establish that a mistake would have been noticed.
 #|
 #|The specification becomes requirements. An agent who never sees the RTL writes the checks. An engine crosses the events in time. Faults are injected to test the environment itself. Hunters attack the RTL. A script, `argos next`, decides what comes next, and a person decides what the specification means and what is accepted.
 #|
@@ -8105,6 +8801,8 @@ if __name__ == "__main__":
 #|| something for a mail, a meeting, Jenkins | `python3 -m argos report`, then read `summary.md` next to the page |
 #|| what failed | `python3 -m argos triage`. For the details, run `python3 -m argos report` and link to `index.html#tests?status=problem`. Use the matching entry in `result.json` under `problems` for the exact replay command and link. |
 #|| how to require readiness in CI | `python3 -m argos report --require-ready` writes all four files, then exits 1 if signature is blocked or evidence is incomplete. Read `verdict`, `counts` and `open_bugs` in the new `result.json`. |
+#|| exported functional and code coverage | `python3 -m argos coverage show` or `index.html#coverage`. Report missing and stale exports. |
+#|| version changes | `index.html#progress`. Compare both counts and denominators and check whether the test bench changed. |
 #|| what to do now | `python3 -m argos next` |
 #|
 #|## How to say it
@@ -8280,7 +8978,9 @@ if __name__ == "__main__":
 #|
 #|## Coverage
 #|
-#|Argos does not steer by coverage. Coverage says that a line was executed, not that somebody would have noticed a mistake in it. Use it as an alarm: a line that is never executed is a hole. If the process of the project asks for the numbers, add `-coverage all` to the build and `-covworkdir {dir}/cov_work -covtest run -covoverwrite` to the run, then merge with IMC. A vManager session can start the same tests: keep Argos for the verdicts and the evidence.
+#|Coverage guides stimulus when a metric is below its configured target. Coverage says that a line was executed, not that somebody would have noticed a mistake in it. Use it as an alarm: a line that is never executed is a hole. If the process of the project asks for the numbers, add `-coverage all` to the build and `-covworkdir {dir}/cov_work -covtest run -covoverwrite` to the run, then merge with IMC. A vManager session can start the same tests: keep Argos for the verdicts and the evidence.
+#|
+#|For a measured regression, record `python3 -m argos coverage stamp` before collecting coverage. The user or CI imports the merged CSV with `python3 -m argos coverage import export.csv --stamp <saved-id>`. Use columns `scope,metric,covered,total` with integer counts. Each export replaces the previous one. Read `python3 -m argos coverage show` and check for stale or missing measurements. Refer to the README for supported layouts and optional thresholds.
 #=== argos/skills/checks-from-spec/SKILL.md
 #|---
 #|name: checks-from-spec
@@ -8428,6 +9128,8 @@ if __name__ == "__main__":
 #|Put them in a class that extends `argos_crosser`, implement `clocks(n)`, add the operations with `add()` and the starting states with `add_start()`. A test calls `go(rounds)`. See `demo/tb/evq_ops.svh` and `evq_tests.svh`.
 #|
 #|The engine runs pairs and triples with a random offset. `argos cross go` gives it the list of the missing crossings: it moves the offset until the pins show each one. What it cannot reach, it reports. The runs that reached rare crossings are kept in the ledger, and belong to every regression from then on.
+#|
+#|When [crossings] has triples = yes, three different base events observed in the same cycle count as a target. Use argos cross list triples and --aim "push=flush=write" to move both offsets. Pairwise hits in separate cycles do not count. After automatic search, focus on unseen high-risk combinations before rare ones.
 #|
 #|To see one crossing now: `argos run <test> --seed 1 --aim "push=flush"`.
 #|
@@ -9693,6 +10395,8 @@ if __name__ == "__main__":
 #|        self.cfg, self.sim, self.led = cfg, Sim(cfg, quiet), Ledger(cfg)
 #|        build = self.sim.prepare("plain")[1] if cfg.bench() else "no test bench yet"
 #|        inputs = [build, cfg.get("sim", "run", ""), self.sim.need_evidence, digest(Spec(cfg).sources(), cfg.root)]
+#|        if cfg.flag("crossings", "triples"):
+#|            inputs.append("ARGOS_TRIPLES")
 #|        self.stamp = hashlib.sha256(json.dumps(inputs).encode()).hexdigest()
 #|        self.path = os.path.join(cfg.work, "evidence", self.stamp + ".json")
 #|        self.runs, self.ev, self.trained, self.links = {}, Evidence(), None, {}
@@ -10012,7 +10716,8 @@ if __name__ == "__main__":
 #|    static int applied[string];                 // requirement -> times its rule was applied
 #|
 #|    static int  trace;                          // file for the list of events
-#|    static bit  opened, done;
+#|    static bit  opened, done, triples;
+#|    static int simultaneous[$];
 #|
 #|    static function int id(string s);
 #|      if (!num.exists(s)) begin
@@ -10024,6 +10729,7 @@ if __name__ == "__main__":
 #|
 #|    static function void tick();
 #|      now++;
+#|      simultaneous.delete();
 #|      if (now == 1 && $test$plusargs("ARGOS_FIRST_ERROR")) stop_at_first_error();
 #|    endfunction
 #|
@@ -10037,6 +10743,7 @@ if __name__ == "__main__":
 #|    static function void open();
 #|      string f;
 #|      opened = 1;
+#|      triples = $test$plusargs("ARGOS_TRIPLES");
 #|      if ($value$plusargs("ARGOS_EVENTS=%s", f)) trace = $fopen(f, "w");
 #|    endfunction
 #|
@@ -10060,6 +10767,14 @@ if __name__ == "__main__":
 #|      with_state[k]++;
 #|    endfunction
 #|
+#|    static function string triple(string a, string b, string c);
+#|      string tmp;
+#|      if (a > b) begin tmp = a; a = b; b = tmp; end
+#|      if (b > c) begin tmp = b; b = c; c = tmp; end
+#|      if (a > b) begin tmp = a; a = b; b = tmp; end
+#|      return {a, "=", b, "=", c};
+#|    endfunction
+#|
 #|    static function void ev(string name, string detail = "");
 #|      int e = id(name);
 #|      if (!opened) open();
@@ -10071,6 +10786,13 @@ if __name__ == "__main__":
 #|        has_prev[e] = 1;
 #|      end
 #|      last[e] = now;
+#|      // Only a third distinct observation in this cycle can prove a triple.
+#|      if (triples) begin
+#|        foreach (simultaneous[i])
+#|          for (int j = 0; j < i; j++)
+#|            crossing(triple(nam[simultaneous[j]], nam[simultaneous[i]], name), 1);
+#|        simultaneous.push_back(e);
+#|      end
 #|      foreach (events[i]) begin
 #|        int a = events[i];
 #|        u64 p;
@@ -10258,6 +10980,7 @@ if __name__ == "__main__":
 #|      if (c != "" && offset_c < lead) lead = offset_c;
 #|      ops[a].prepare();
 #|      if (b != a) ops[b].prepare();
+#|      if (c != "" && c != a && c != b) ops[c].prepare();
 #|      fork
 #|        begin
 #|          clocks(-lead);
@@ -10300,11 +11023,39 @@ if __name__ == "__main__":
 #|      return 1;
 #|    endfunction
 #|
+#|    // Sweep both offsets, nearest first. Stop at the same per-run budget as pairs.
+#|    task aim_three(string target, string a, string b, string c);
+#|      int n = argos::hits(target);
+#|      if (!ways.exists(a) || !ways.exists(b) || !ways.exists(c)) begin
+#|        `uvm_info("ARGOS_NO_OP", !ways.exists(a) ? a : (!ways.exists(b) ? b : c), UVM_LOW)
+#|        return;
+#|      end
+#|      for (int radius = 0; radius <= reach; radius++)
+#|        for (int x = -radius; x <= radius; x++)
+#|          for (int y = -radius; y <= radius; y++) begin
+#|            if (x != radius && x != -radius && y != radius && y != -radius) continue;
+#|            foreach (ways[a][i]) foreach (ways[b][j]) foreach (ways[c][k]) begin
+#|              if (budget <= 0) return;
+#|              budget--;
+#|              start();
+#|              pair(ways[a][i], ways[b][j], x, ways[c][k], y);
+#|              if (argos::hits(target) > n) return;
+#|            end
+#|          end
+#|      missed++;
+#|      `uvm_info("ARGOS_UNREACHED", target, UVM_LOW)
+#|    endtask
+#|
 #|    // Search the offset that produces a crossing. The pins decide, not the drivers.
 #|    task aim(string c);
 #|      string a, b;
 #|      int d, n, off;
 #|      if (!split(c, a, b, d)) return;
+#|      // split uses the last delimiter, so a may itself contain a pair.
+#|      for (int i = 0; i < a.len(); i++) if (a[i] == "=") begin
+#|        aim_three(c, a.substr(0, i-1), a.substr(i+1, a.len()-1), b);
+#|        return;
+#|      end
 #|      if (!ways.exists(a) || !ways.exists(b)) begin
 #|        `uvm_info("ARGOS_NO_OP", ways.exists(a) ? b : a, UVM_LOW)
 #|        return;
@@ -10838,7 +11589,10 @@ if __name__ == "__main__":
 #|                    d["type"], explicit = "user", True
 #|                    i += 2
 #|                elif i + 1 < e and (self.t[i + 1].k == "id" or nxt == "["):
-#|                    if nxt == "[" and self.match(i + 1, "[", "]") + 1 >= e:
+#|                    end = i + 1
+#|                    while end < e and self.t[end].t == "[":
+#|                        end = self.match(end, "[", "]") + 1
+#|                    if nxt == "[" and (end >= e or self.t[end].t == "="):
 #|                        d["name"] = t.t
 #|                    else:
 #|                        d["type"], explicit = "user", True
@@ -10851,7 +11605,7 @@ if __name__ == "__main__":
 #|            for k in ("dir", "type", "packed", "signed"):
 #|                d[k] = last[k]
 #|        if not d["dir"]:
-#|            d["dir"] = last["dir"] if last else "interface"
+#|            d["dir"] = "interface" if d["type"] == "user" or not last else last["dir"]
 #|        d["type"] = d["type"] or "logic"
 #|        return d
 #|
@@ -11117,6 +11871,7 @@ if __name__ == "__main__":
 #|a>b:2,  a>b:3-5. The environment counts them at the pins. This module says which ones are still missing."""
 #|import fnmatch
 #|import hashlib
+#|from itertools import combinations, permutations
 #|import os
 #|import re
 #|
@@ -11176,10 +11931,9 @@ if __name__ == "__main__":
 #|
 #|
 #|def split(cell):
-#|    """'a=b' or 'a>b:3-5' -> (a, b, span)"""
+#|    """Return all participating events followed by the distance, including '=' for triples."""
 #|    if "=" in cell:
-#|        a, b = cell.split("=")
-#|        return a, b, "="
+#|        return tuple(cell.split("=")) + ("=",)
 #|    a, rest = cell.split(">")
 #|    b, s = rest.split(":")
 #|    return a, b, s
@@ -11191,6 +11945,9 @@ if __name__ == "__main__":
 #|        self.e = self.led.events()
 #|        self.events, self.states = self.e["events"], self.e["states"]
 #|        self.ports = self.e.get("ports", {})
+#|        if cfg.get("crossings", "triples", "no").lower() not in ("yes", "true", "1", "on", "no", "false", "0", "off"):
+#|            raise Stop("[crossings] triples must be yes or no")
+#|        self.triples = cfg.flag("crossings", "triples")
 #|        self.need = cfg.num("crossings", "min_hits", 3)
 #|        self.need_runs = cfg.num("crossings", "min_runs", 2)
 #|
@@ -11215,7 +11972,7 @@ if __name__ == "__main__":
 #|            if not x.get("cells") or len(str(x.get("why", "")).split()) < 3:
 #|                bad.append('each "impossible" needs {"cells": "pattern", "why": "...", "clause": "..."}')
 #|            for p in str(x.get("cells", "")).split():
-#|                if not re.match(r"^[\w@*?]+(=[\w@*?]+|>[\w@*?]+(:(1|2|3-5|\*))?)$", p):
+#|                if not re.match(r"^[\w@*?]+((?:=[\w@*?]+){1,2}|>[\w@*?]+(:(1|2|3-5|\*))?)$", p):
 #|                    bad.append("cannot read the pattern %s. Examples: reset=*  reset>@apb:1  push>pop_empty:2" % p)
 #|        return bad
 #|
@@ -11258,15 +12015,40 @@ if __name__ == "__main__":
 #|        """All the crossings between events (derived events are left out): cell -> reason when impossible."""
 #|        base = sorted(n for n, v in self.events.items() if not v.get("of"))
 #|        out = {}
+#|        same_reasons = {(a, b): self.why_not(a, b, "=") for a, b in combinations(base, 2)}
 #|        for a in base:
 #|            for b in base:
 #|                if names and a not in names and b not in names:
 #|                    continue
 #|                if a < b:
-#|                    out[same(a, b)] = self.why_not(a, b, "=")
+#|                    out[same(a, b)] = same_reasons[a, b]
 #|                for s in SPANS:
 #|                    out["%s>%s:%s" % (a, b, s)] = self.why_not(a, b, s)
+#|        if self.triples:
+#|            exclusions = [(pattern.split("="), rule["why"]) for rule in self.e["impossible"]
+#|                          for pattern in rule["cells"].split() if pattern.count("=") == 2]
+#|            for group in combinations(base, 3):
+#|                if names and not any(n in names for n in group):
+#|                    continue
+#|                why = next((same_reasons[p] for p in combinations(group, 2) if same_reasons[p]), None)
+#|                if not why:
+#|                    for pattern, reason in exclusions:
+#|                        if any(all(self.port(n) == p[1:] if p.startswith("@") else fnmatch.fnmatchcase(n, p)
+#|                                   for n, p in zip(order, pattern)) for order in permutations(group)):
+#|                            why = reason
+#|                            break
+#|                out["=".join(group)] = why
 #|        return out
+#|
+#|    def priorities(self, table, ev):
+#|        """Unseen, high-risk targets first. Break ties with independent run and hit counts."""
+#|        high = {n for r in self.led.load("requirements") if r.get("risk") == "high" for n in r.get("events", [])}
+#|
+#|        def rank(cell):
+#|            events = split(cell)[:-1]
+#|            return (table[cell] != "missing", -len(high.intersection(events)), -len(events),
+#|                    ev.cell_runs.get(cell, 0), ev.cells.get(cell, 0), cell)
+#|        return sorted((k for k, v in table.items() if v in ("missing", "thin")), key=rank)
 #|
 #|    def table(self, ev, names=None, req=None):
 #|        """Status of each crossing: done, thin (seen, not enough), missing, impossible, wrong (declared impossible, seen).
@@ -11314,6 +12096,14 @@ if __name__ == "__main__":
 #|        """'push=flush push>flush:1' typed by somebody who wants to see these crossings now."""
 #|        cells, known = [], Crossings(cfg).events
 #|        for c in re.split(r"[\s,]+", text.strip()):
+#|            if re.fullmatch(r"\w+=\w+=\w+", c):
+#|                group = sorted(c.split("="))
+#|                if not cfg.flag("crossings", "triples"):
+#|                    raise Stop("enable triples = yes in [crossings] before requesting a triple")
+#|                if len(set(group)) != 3 or not all(n in known for n in group):
+#|                    raise Stop("a triple needs three distinct declared events")
+#|                cells.append("=".join(group))
+#|                continue
 #|            m = re.match(r"^(\w+)(?:=(\w+)|>(\w+):(1|2|3-5))$", c)
 #|            if not m:
 #|                raise Stop("cannot read the crossing '%s'. Examples: push=flush  push>flush:1  push>flush:3-5" % c)
@@ -11530,6 +12320,7 @@ if __name__ == "__main__":
 #|        secret = [os.path.join(w, "sealed"), os.path.join(l, "sealed")]
 #|        copies = [os.path.join(w, x) for x in ("injected", "rtl_fixed", "build", "ask", "campaign")]
 #|        about_rtl = [os.path.join(l, x) for x in ("faults.jsonl", "hunts.jsonl", "bugs.jsonl", "fixes", "exams.jsonl")]
+#|        about_rtl.append(os.path.join(w, "coverage.json"))
 #|        automatic = os.path.join(w, "auto")
 #|        self.never_read = list(secret)
 #|        if role != "lead":
@@ -11543,7 +12334,7 @@ if __name__ == "__main__":
 #|        if role == "skeptic":
 #|            self.never_read += [os.path.join(l, "hunts.jsonl")]
 #|        here = os.path.dirname(os.path.abspath(__file__))
-#|        self.never_write = rtl + [cfg.path, l, here, automatic, os.path.join(w, "auto-lead.json"),
+#|        self.never_write = rtl + [cfg.path, l, here, automatic, os.path.join(w, "coverage.json"), os.path.join(w, "auto-lead.json"),
 #|                                  os.path.join(w, "cards"), HOME] + cfg.spec_files()
 #|        if role != "oracle":
 #|            self.never_write += self.checks
@@ -11605,6 +12396,8 @@ if __name__ == "__main__":
 #|        return None
 #|
 #|    def command(self, cmd):
+#|        if re.search(r"\bargos\b.*\bcoverage\s+import\b", cmd):
+#|            return "external measurements must be imported by the user or CI"
 #|        if self.role != "lead" and re.search(r"\bargos(?:\s+(?:-q|--quiet|(?:-c|--config)\s+\S+))*\s+(?:bg\s+)?auto\b", cmd):
 #|            return "only the lead runs the verification plan"
 #|        if re.search(r"argos(?:\.\w+)?(?:\s+-c\s+\S+|\s+-q|\s+--quiet)*\s+(?:approve\s+\S+\s+[^\s;|&]|reject\b|question\s+answer\b)", cmd):
@@ -17633,6 +18426,184 @@ if __name__ == "__main__":
 #|        for name in auto.SPECIALISTS:
 #|            path = os.path.join(self.d, ".github", "agents", name + ".agent.md")
 #|            self.assertIn("user-invocable: false", open(path).read())
+#=== tests/test_depth.py
+#|"""Coverage import, simultaneous events and expanded pin observers."""
+#|import json
+#|from pathlib import Path
+#|
+#|import test_argos as base
+#|from argos import coverage, links, report, sim
+#|from argos.cfg import Stop
+#|from argos.cli import main
+#|from argos.ledger import Ledger
+#|from argos.result import Result
+#|from argos.state import State
+#|from argos.timing import Aims, Crossings, Evidence
+#|
+#|
+#|class Depth(base.Tmp):
+#|    def events(self, cfg):
+#|        events = {name: {"says": name} for name in "abcd"}
+#|        events["derived"] = {"says": "extra", "of": "b"}
+#|        data = dict(events=events, impossible=[dict(cells="b=a", why="two distinct transfers"),
+#|                                              dict(cells="d=c=a", why="incompatible control modes")])
+#|        Ledger(cfg).save_events(data)
+#|        cr = Crossings(cfg)
+#|        self.assertEqual(cr.validate(data), [])
+#|        return cr
+#|
+#|    def test_triple_targets_and_exclusions(self):
+#|        cfg = self.cfg("[crossings]\ntriples=yes\nmin_hits=2\nmin_runs=2\n")
+#|        cr = self.events(cfg)
+#|        ev = Evidence()
+#|        self.assertEqual({s for s in cr.wanted() if s.count("=") == 2},
+#|                         {"a=b=c", "a=b=d", "a=c=d", "b=c=d"})
+#|        self.assertEqual(cr.wanted({"c"})["a=b=c"], "two distinct transfers")
+#|        self.assertEqual(cr.wanted()["a=c=d"], "incompatible control modes")
+#|        ev.cells = {"b=c": 8, "b=d": 8, "c=d": 8, "a=b=c": 1}
+#|        self.assertEqual(cr.table(ev)["b=c=d"], "missing")
+#|        self.assertEqual(cr.table(ev)["a=b=c"], "wrong")
+#|        ev.cells["b=c=d"] = 2
+#|        ev.cell_runs["b=c=d"] = 1
+#|        self.assertEqual(cr.table(ev)["b=c=d"], "thin")
+#|        ev.cell_runs["b=c=d"] = 2
+#|        self.assertEqual(cr.table(ev)["b=c=d"], "done")
+#|        arg = Aims(cfg).by_hand(cfg, "c=d=b")
+#|        self.assertEqual(Path(arg.split("=", 1)[1].replace("{ledger}", cfg.ledger)).read_text(), "b=c=d\n")
+#|        for invalid in ("a=a=b", "a=x=d", "a=b=c=d"):
+#|            with self.assertRaises(Stop):
+#|                Aims(cfg).by_hand(cfg, invalid)
+#|        before = State(cfg).stamp
+#|        cfg.p.set("crossings", "triples", "no")
+#|        self.assertNotEqual(before, State(cfg).stamp)
+#|        self.assertNotIn("b=c=d", Crossings(cfg).wanted())
+#|        with self.assertRaises(Stop):
+#|            Aims(cfg).by_hand(cfg, "b=c=d")
+#|
+#|    def test_pair_approval_does_not_exclude_new_triples(self):
+#|        from argos.approve import Approvals
+#|        cfg = self.cfg("[crossings]\ntriples=no\n")
+#|        self.events(cfg)
+#|        approvals = Approvals(cfg)
+#|        approvals.decide("impossible", ["all"], "approved", "test")
+#|        self.assertFalse(approvals.waiting("impossible"))
+#|        cfg.p.set("crossings", "triples", "yes")
+#|        self.assertEqual(len(approvals.waiting("impossible")), 2)
+#|
+#|    def test_triple_evidence_links(self):
+#|        cfg = self.cfg("[crossings]\ntriples=yes\n")
+#|        self.events(cfg)
+#|        ev_path = Path(self.d, "evidence.txt")
+#|        ev_path.write_text("X b=c=d|2\nR REQ-001|b=c=d|1\nC REQ-001|CHK|2|0\nN 4\nEND\n")
+#|        run = sim.Run(self.d)
+#|        run.status = "pass"
+#|        st = State(cfg)
+#|        st.add("t1", 1, run)
+#|        st.save()
+#|        self.assertEqual(links.pair("b=c=d"), "b&c&d")
+#|        data, _ = report.collect(cfg)
+#|        table = data["links"]
+#|        idx = next(i for i, row in enumerate(table["pairs"]) if row[:3] == ["b", "c", "d"])
+#|        self.assertEqual(table["test_pairs"]["t1"], [idx, 2])
+#|        self.assertEqual(table["req_pairs"]["REQ-001"], [idx, 1])
+#|        self.assertEqual(data["cells"]["runs"][data["cells"]["names"].index("b=c=d")], 1)
+#|        ev_path.write_text("X b=c=d=e|1\nN 4\nEND\n")
+#|        self.assertIsNone(sim.read_evidence(str(ev_path)))
+#|
+#|    def test_directed_handoff(self):
+#|        cfg = self.cfg("[crossings]\ntriples=yes\n")
+#|        cr = self.events(cfg)
+#|        cr.led.add("requirements", {"risk": "high", "events": ["d"]})
+#|        table = {"a=c": "missing", "b=c=d": "missing", "b=d": "thin", "a=b=c": "wrong"}
+#|        self.assertEqual(cr.priorities(table, Evidence()), ["b=c=d", "a=c", "b=d"])
+#|
+#|    def test_unpacked_and_modport(self):
+#|        cfg = self.cfg("[observe]\nbus.ready=output\nbus.valid=input\n[valid]\ndata=bus.valid\n",
+#|                       "module m(input logic clk, output logic [7:0] data[1:0][2], iface.slave bus); endmodule")
+#|        s = sim.Sim(cfg)
+#|        names = [p["name"] for p in s.top_ports()]
+#|        self.assertEqual(names, ["clk", "data[1][0]", "data[1][1]", "data[0][0]", "data[0][1]", "bus.ready", "bus.valid"])
+#|        binds = Path(s.prepare("plain")[0], "argos_pins.sv").read_text()
+#|        self.assertEqual(binds.count("(bus.valid) ? data["), 4)
+#|        self.assertIn(".IDX(5), .W($bits(bus.ready)), .OUT(1)", binds)
+#|        self.assertIn(".IDX(6), .W($bits(bus.valid)), .OUT(0)", binds)
+#|        cfg.p.remove_section("observe")
+#|        with self.assertRaisesRegex(Stop, "observe"):
+#|            s.top_ports()
+#|
+#|    def test_symbolic_dimensions(self):
+#|        cfg = self.cfg("[observe]\ndata[0]=output\n", "module m(input clk, output logic data[LEN]); endmodule")
+#|        self.assertEqual(sim.Sim(cfg).top_ports()[-1]["name"], "data[0]")
+#|        for path in ("data[0][1]", "data[0].foo", "missing[1]", "data[0];"):
+#|            cfg.p.set("observe", path, "output")
+#|            with self.assertRaises(Stop):
+#|                sim.Sim(cfg).top_ports()
+#|            cfg.p.remove_option("observe", path)
+#|
+#|    def test_csv_counts(self):
+#|        rows = coverage.parse(b'Instance,Branch,Covergroups\n"top,core",70% (7/10),3/4\ntop,9/10,N/A\n')
+#|        self.assertEqual([(r["scope"], r["metric"], r["covered"]) for r in rows],
+#|                         [("top,core", "branch", 7), ("top,core", "covergroup", 3), ("top", "branch", 9)])
+#|        for body in [b"scope,branch\ntop,90%", b"scope,branch\ntop,11/10", b"scope,branch\ntop,-1/2",
+#|                     b"scope,branch\ntop,0/0", b"scope,branch\nx,1/2\nx,2/2", b"scope,branch\nx,",
+#|                     b"scope,unknown\ntop,1/2", b"scope,branch\n,2/2", b"scope,branch,branch\nx,1/2,1/2"]:
+#|            with self.assertRaises(Stop):
+#|                coverage.parse(body)
+#|
+#|    def test_import_goals_and_version_change(self):
+#|        cfg = self.cfg("[coverage]\nbranch=90\nfunctional=95\n")
+#|        stamp = State(cfg).stamp
+#|        path = Path(self.d, "export.csv")
+#|        path.write_text("scope,metric,covered,total\ntop,branch,9,10\ntop.unit,branch,8,10\n")
+#|        args = ["-c", cfg.path, "coverage", "import", str(path), "--stamp", stamp]
+#|        main(args)
+#|        result = Result(cfg)
+#|        self.assertEqual(result.coverage["missing"], ["functional"])
+#|        self.assertEqual(result.proof[-1]["value"], "1 of 3")
+#|        self.assertEqual(result.as_dict()["coverage"]["rows"][1]["below"], True)
+#|        path.write_text("broken")
+#|        with self.assertRaises(Stop):
+#|            main(args)
+#|        self.assertEqual(result.coverage, Result(cfg).coverage)
+#|        path.write_text("scope,metric,covered,total\ntop,branch,9,10\ntop,functional,19,20\n")
+#|        main(args)
+#|        self.assertEqual(Result(cfg).proof[-1]["state"], "ok")
+#|        Path(cfg.rtl_files()[0]).write_text(base.RTL + "\n")
+#|        with self.assertRaisesRegex(Stop, "mismatch"):
+#|            main(args)
+#|        old = Result(cfg)
+#|        self.assertEqual(old.proof[-1]["state"], "old")
+#|        self.assertFalse(old.coverage["rows"])
+#|        self.assertTrue(old.coverage["stale"])
+#|
+#|    def test_coverage_plan_and_integrity(self):
+#|        cfg = self.cfg("[coverage]\nbranch=95\n")
+#|        base.spec.Spec(cfg).load(str(Path(self.d, "spec/s.md")))
+#|        base.req.Requirements(cfg).add([dict(base.Person.REQ)])
+#|        base.Verdict.runs(self, cfg, s1="pass")
+#|        path = Path(self.d, "export.csv")
+#|        path.write_text("scope,branch\ntop,18/20\n")
+#|        coverage.import_file(cfg, str(path), State(cfg).stamp)
+#|        self.assertTrue(any(t.who == "stimulus" and "argos coverage show" in t.todo for t in Result(cfg).tasks))
+#|        record = Path(cfg.work, "coverage.json")
+#|        data = json.loads(record.read_text())
+#|        data["export"] = data["export"].replace("18/20", "20/20")
+#|        record.write_text(json.dumps(data))
+#|        with self.assertRaisesRegex(Stop, "changed"):
+#|            Result(cfg)
+#|
+#|    def test_revision_history(self):
+#|        cfg = self.cfg()
+#|        first = report.collect(cfg)[0]["history"]
+#|        self.assertEqual(first, report.collect(cfg)[0]["history"])
+#|        cfg.p.set("sim", "run", "changed {args}")
+#|        second = report.collect(cfg)[0]["history"]
+#|        self.assertEqual(second[0]["rtl"], second[1]["rtl"])
+#|        self.assertNotEqual(second[0]["stamp"], second[1]["stamp"])
+#|        Path(cfg.rtl_files()[0]).write_text(base.RTL + "\n")
+#|        third = report.collect(cfg)[0]["history"]
+#|        self.assertEqual(len(third), 3)
+#|        self.assertNotEqual(second[-1]["rtl"], third[-1]["rtl"])
 #=== tests/test_reliability.py
 #|"""Regression tests for interrupted work, stale evidence and contradictory verdicts."""
 #|import io
@@ -17651,6 +18622,113 @@ if __name__ == "__main__":
 #|
 #|
 #|class Reliability(base.Tmp):
+#|    def test_fault_requires_an_identifiable_detection(self):
+#|        from argos.campaign import record_fault
+#|        ref = ("t1", 1, "", "ab")
+#|        log = os.path.join(self.d, "run.log")
+#|        evidence = os.path.join(self.d, "evidence.txt")
+#|        open(evidence, "w").write("C REQ-001|CHK|3|0\nN 5\nEND\n")
+#|        for text, code in [("Killed", 137), ("", 124), ("", 1), ("Segmentation fault", 139),
+#|                           ("xmsim: *F,INTERR: INTERNAL ERROR", 1), ("UVM_FATAL @ 0: reporter [NOCOMP] No components", 1),
+#|                           ("UVM_FATAL @ 0: top [CONFIG] [SETUP] missing object", 1), ("UVM_ERROR : 1", 0),
+#|                           ("ARGOS_PINS abxx", 0), ("ARGOS_PINS ab\nARGOS_PINS cd", 0), ("", 0)]:
+#|            open(log, "w").write(text + "\n" + base.Verdicts.GOOD)
+#|            run = sim.verdict(self.d, code)
+#|            self.assertEqual(run.fault_verdict(), "noresult", text)
+#|            results = {}
+#|            record_fault(results, 1, ref, run)
+#|            self.assertEqual(results[1]["status"], "noresult")
+#|        for pins, status in (("ab", "absorbed"), ("cd", "visible")):
+#|            open(log, "w").write("ARGOS_PINS " + pins + "\n" + base.Verdicts.GOOD)
+#|            passed = sim.verdict(self.d, 0)
+#|            record_fault(results, 2, ref, passed)
+#|            self.assertEqual(results[2]["status"], status)
+#|            record_fault(results, 1, ref, passed)
+#|            self.assertEqual(results[1]["status"], "noresult")
+#|        record_fault(results, 2, ref, run)
+#|        self.assertEqual(results[2]["status"], "noresult")
+#|        for text in ("UVM_ERROR @ 1: test [CHK] [REQ-001] detected",
+#|                     "xmsim: *E,ASRTST (./top.sv,14): (time 25 NS) Assertion tb.dut.a_one has failed",
+#|                     "%Error: top.sv:42: Assertion failed in tb.dut: wrong value"):
+#|            open(log, "w").write(text + "\n")
+#|            failure = sim.verdict(self.d, 1)
+#|            self.assertEqual(failure.fault_verdict(), "detected", text)
+#|            record_fault(results, 1, ref, failure)
+#|        record_fault(results, 1, ref, run)
+#|        self.assertEqual((results[1]["by"], results[1]["req"]), ("CHK", "REQ-001"))
+#|        open(log, "w").write(base.Verdicts.GOOD)
+#|        open(evidence, "w").write("C REQ-001|CHK|3|1\nN 5\nEND\n")
+#|        self.assertEqual(sim.verdict(self.d, 0).fault_verdict(), "detected")
+#|
+#|    def test_inconsistent_evidence_cannot_add_coverage(self):
+#|        open(os.path.join(self.d, "run.log"), "w").write(base.Verdicts.GOOD)
+#|        for row in ("X a=b|1\nX a=b|2", "C REQ-001|CHK|3|0", "G REQ-001|mode=1|0", "C REQ-002|CHK|1|2",
+#|                    "C |CHK|1|0", "N 10\nEND"):
+#|            open(os.path.join(self.d, "evidence.txt"), "w").write("C REQ-001|CHK|3|0\n" + row + "\nN 10\nEND\n")
+#|            self.assertEqual(sim.verdict(self.d, 0).status, "none", row)
+#|
+#|    def test_signature_requires_consistent_proofs(self):
+#|        """Exercise all eight proofs and the real CI command on a small synthetic ledger."""
+#|        from argos.approve import Approvals
+#|        from argos.hunt import Hunt
+#|        from argos.req import Requirements
+#|        from argos.timing import Crossings
+#|        cfg = self.cfg()
+#|        path = os.path.join(self.d, "spec/s.md")
+#|        open(path, "w").write("# 1 Start\n\nIt stops after 8 cycles.\n")
+#|        open(os.path.join(self.d, "files.f"), "a").write("tb/checks.svh\n")
+#|        open(os.path.join(self.d, "tb/checks.svh"), "w").write('`argos_check("REQ-001", "CHK", q, "late")\n')
+#|        spec.Spec(cfg).load(path)
+#|        Requirements(cfg).add([dict(base.Person.REQ)])
+#|        led = Ledger(cfg)
+#|        led.save_events({"events": {"start": {"says": "started"}},
+#|                         "impossible": [{"cells": "start>start:1", "why": "minimum two cycles"}]})
+#|        ap = Approvals(cfg)
+#|        for gate in ("requirements", "impossible"):
+#|            ap.decide(gate, ["all"], "approved", "tester")
+#|        for u in Hunt(cfg).units():
+#|            for angle in u["angles"]:
+#|                led.add("hunts", {"unit": u["id"], "angle": angle, "by": "tester", "result": "clear", "hypotheses": []})
+#|        st = State(cfg)
+#|        st.trained = "yes"
+#|        st.runs = {"t1/1": {"status": "pass"}, "t1/2": {"status": "pass"}}
+#|        st.ev.checks = {"REQ-001": {"CHK": [3, 0]}}
+#|        for cell, reason in Crossings(cfg).wanted().items():
+#|            if not reason:
+#|                st.ev.cells[cell], st.ev.cell_runs[cell] = 3, 2
+#|        st.save()
+#|        fault = dict(key="F1", kind="invert", stamp=st.stamp, status="detected", req="REQ-001", by="CHK",
+#|                     file="rtl/m.sv", line=1, unit="m:1", msg="[REQ-001] late")
+#|        led.add("faults", fault)
+#|        led.add("exams", dict(id="EXAM-001", n=1, detected=1, stamp=st.stamp, date="2026-01-01", at_least=.05, temporal=[0, 0]))
+#|        args = ["-q", "-c", cfg.path, "report", "--require-ready"]
+#|        main(args)
+#|
+#|        def verify_refused(proof):
+#|            with self.assertRaises(SystemExit) as stopped:
+#|                main(args)
+#|            self.assertEqual(stopped.exception.code, 1)
+#|            with open(os.path.join(cfg.work, "report", "result.json")) as f:
+#|                result = json.load(f)
+#|            self.assertFalse(result["ready"])
+#|            self.assertEqual([p["id"] for p in result["proof"] if p["state"] != "ok"], [proof])
+#|        ap.decide("requirements", ["REQ-001"], "rejected", "tester", "timing is ambiguous")
+#|        verify_refused("accepted")
+#|        ap.decide("requirements", ["REQ-001"], "approved", "tester")
+#|        st.ev.cells["start>start:1"] = 1
+#|        st.save()
+#|        verify_refused("time")
+#|        del st.ev.cells["start>start:1"]
+#|        st.save()
+#|        hunts = led.load("hunts")
+#|        hunts[0].update(id="HUNT-001", hypotheses=[{"result": "open", "says": "check the reset boundary"}])
+#|        led.save("hunts", hunts)
+#|        verify_refused("attacked")
+#|        Hunt(cfg).close("HUNT-001", 1, "The reset check covers this boundary")
+#|        led.add("faults", dict(fault, key="F2", by="HANG", msg="stopped after the time limit", req=None))
+#|        verify_refused("noticed")
+#|        self.assertEqual(Result(cfg).faults["detected"], 1)
+#|
 #|    def test_bad_checks_override_clean_summary(self):
 #|        for log, evidence in [(base.Verdicts.GOOD, "C REQ|CHK|2|1\nN 5\nEND\n"),
 #|                              ("UVM_ERROR : 1\n" + base.Verdicts.GOOD, "C REQ|CHK|1|0\nN 5\nEND\n")]:
@@ -17842,8 +18920,12 @@ if __name__ == "__main__":
 #|            f.write("""case "$*" in
 #|*challenge*|*sab_check*) if test -e "$(dirname "$0")/lost"; then exit 0; fi ;;
 #|esac
+#|case "$*" in
+#|*challenge*|*+ARGOS_FAULT=*) if test -e "$(dirname "$0")/crash"; then echo 'Segmentation fault'; exit 139; fi ;;
+#|esac
 #|echo 'ARGOS_PINS ab'
 #|echo 'ARGOS_SEEN 1'
+#|echo 'ARGOS_SEEN 2'
 #|case "$*" in
 #|*challenge*|*+ARGOS_FAULT=*) echo 'UVM_ERROR @ 1: test [CHK] [REQ-001] detected'; exit 0 ;;
 #|esac
@@ -17859,6 +18941,13 @@ if __name__ == "__main__":
 #|        led = Ledger(cfg)
 #|        args = ["-q", "-c", cfg.path]
 #|        main(args + ["regress"])
+#|        crash = os.path.join(self.d, "crash")
+#|        open(crash, "w").close()
+#|        with self.assertRaisesRegex(Stop, "no exam recorded"):
+#|            main(args + ["exam", "-n", "1"])
+#|        self.assertFalse(led.completed_exams())
+#|        self.assertEqual(led.load("faults")[0]["status"], "noresult")
+#|        os.remove(crash)
 #|        main(args + ["exam", "-n", "1"])
 #|        self.assertEqual(led.completed_exams()[0]["detected"], 1)
 #|        spec.Spec(cfg).load(os.path.join(self.d, "spec/s.md"))
@@ -17878,9 +18967,17 @@ if __name__ == "__main__":
 #|        os.remove(flag)
 #|        main(args + ["challenge", copy])
 #|        main(args + ["sabotage", "add", edits])
+#|        open(crash, "w").close()
+#|        for command in (["challenge", copy], ["sabotage", "run"], ["train", "--sample", "1"]):
+#|            with self.assertRaisesRegex(Stop, "incomplete"):
+#|                main(args + command)
+#|        self.assertTrue(all(f["status"] == "noresult" for f in led.load("faults")))
+#|        self.assertEqual(led.find("faults", "V001")["why"], "Segmentation fault")
+#|        os.remove(crash)
 #|        main(args + ["sabotage", "run"])
 #|        self.assertEqual(led.find("faults", "V001")["status"], "detected")
 #|        main(args + ["train", "--sample", "1"])
+#|        self.assertTrue(all(f["status"] == "detected" for f in led.load("faults")))
 #|        self.assertTrue(led.find("faults", "V001")["sealed"])
 #|        led.add("bugs", dict(base.Verdict.BUG))
 #|        main(args + ["fixed", "BUG-001"])

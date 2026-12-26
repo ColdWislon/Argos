@@ -113,7 +113,9 @@ class Result(object):
         c = self.case = case or Case(cfg)
         self.judged = [c.judge(r) for r in c.rq.all]
         self.cross, self.runs, self.faults = count(c.table), c.st.count(), summary(c.faults)
-        self.hunts = Hunt(cfg).coverage()
+        hunt = Hunt(cfg)
+        self.hunts = hunt.coverage()
+        self.unresolved = len(hunt.undecided())
         self.exams = c.led.completed_exams()
         self.open = [b for b in c.bugs if b["status"] in OPEN_BUG]
         self.questions = [q for q in c.questions if q["status"] == "open"]
@@ -126,6 +128,8 @@ class Result(object):
         self.items = dict((g, len(ap.items(g))) for g in GATES)
         self.decide = sum(self.wait.values()) + len(self.questions)
         self.decisions = sum(self.items.values()) + len(c.questions)
+        from .coverage import current
+        self.coverage = current(cfg, c.st.stamp)
         self.proof = self._proof()
         self.tasks = tasks(cfg, 99, c.st)
         self.left = self._left()
@@ -166,6 +170,8 @@ class Result(object):
         ex = self.exams[-1] if self.exams else None
         now = bool(ex and ex.get("stamp") == c.st.stamp)
         old = bool(c.faults) and not c.trained
+        refused = sum(len(items) for items in self.refused.values())
+        incomplete = F["counts"].get("noresult", 0)
 
         def row(ident, ask, short, a, b, said, limit, to, state=None, value=None):
             return {"id": ident, "ask": ask, "short": short, "have": a, "all": b, "said": said, "limit": limit, "to": to,
@@ -176,14 +182,15 @@ class Result(object):
                 k = "a second reading" if "second reading" in m else "a mistake that was noticed" if "violation" in m else \
                     "crossings in time" if "crossings" in m else "an answer to a question" if "answer" in m else "the end of a bug" if "open" in m else "a check"
                 lack[k] = lack.get(k, 0) + 1
-        return [
+        proofs = [
             row("read", "Was the whole specification read?", "specification read", total - len(gaps), total,
                 "%s of text became %s. %d hold no requirement, each with a reason." % (times(total - len(gaps), "piece"), times(len(c.rq.all), "requirement"), aside),
                 "A script checks that every quote exists in the document. It cannot tell whether the sentence was understood: that is the job of the second reader, and yours.",
                 "spec", state="old" if changed else None, value="reimport " + ", ".join(changed) if changed else None),
-            row("accepted", "Did a person accept it?", "accepted by a person", self.decisions - self.decide, self.decisions,
+            row("accepted", "Did a person accept it?", "accepted by a person", self.decisions - self.decide - refused, self.decisions,
                 "%s: how the text was read, what was declared impossible or harmless, and the open questions." % times(self.decisions, "decision").capitalize(),
-                "Agents cannot take these decisions, and a mistake here stays invisible everywhere else.", "decide"),
+                "Agents cannot take these decisions, and a mistake here stays invisible everywhere else.", "decide",
+                state="bad" if refused else None, value=times(refused, "refusal") + " to resolve" if refused else None),
             row("evidence", "Does each requirement have all its evidence?", "requirements with all their evidence", full, len(self.judged),
                 "%d of %d were verified at the pins on this version, in %s and %s clock cycles.%s" % (
                     n, len(self.judged), times(len(c.st.runs), "simulation"), n_(c.st.ev.cycles),
@@ -192,27 +199,45 @@ class Result(object):
             row("time", "In every circumstance, or only once?", "events crossed in time", x["done"], x["possible"],
                 "Two events at a given distance, from the same cycle to five cycles apart. Each crossing counts when it was seen %s in %s." % (
                     times(c.cr.need, "time"), times(c.cr.need_runs, "simulation")),
-                "Pairs are covered one by one. Three events together are only tried at random.", "timing"),
+                "Also requires three distinct base events in the same cycle." if c.cr.triples else
+                "Pair targets only. Enable triples in [crossings] for systematic three-event coverage.", "timing",
+                state="bad" if x["wrong"] else None,
+                value="%d seen despite being declared impossible" % x["wrong"] if x["wrong"] else None),
             row("noticed", "Would a mistake be noticed?", "injected mistakes noticed", F["detected"], F["counted"],
                 "Small mistakes were made on purpose in a copy of the design, one at a time. %s of %s made a test fail.%s" % (
                     n_(F["detected"]), n_(F["counted"]), " Some measurements are incomplete or out of date." if old else ""),
                 "Injected mistakes are small and local. They cannot imitate a case that the designer forgot.", "detection",
-                state="old" if old and F["counted"] else None),
+                state="no" if incomplete else "old" if old and F["counted"] else None,
+                value="%d without a verdict" % incomplete if incomplete else None),
             row("attacked", "Did somebody look for bugs in the code?", "attacks made on the RTL", H["once"], H["cells"],
                 "One attack is one piece of logic from one angle, such as a collision or a limit. %s by two different hunters." % (
                     "%d were made" % H["twice"] if H["twice"] else "None was made"),
-                "An attack that finds nothing says what was tried, not that nothing is there.", "bugs"),
+                "An attack that finds nothing says what was tried, not that nothing is there.", "bugs",
+                state="part" if self.unresolved else None,
+                value=times(self.unresolved, "open suspicion") if self.unresolved else None),
             row("closed", "Are the bugs closed?", "bugs closed", len(real) - len(self.open), len(real),
                 "%s found so far, %d still open." % (times(len(real), "bug").capitalize(), len(self.open)) if real else "No bug was found so far.",
                 "Each bug has a test that fails twice in the same way. It stays in every regression once the bug is corrected.", "bugs",
                 state="bad" if self.open else "ok" if c.st.runs else "no", value=None if real else "none found" if c.st.runs else "nothing has run"),
-            row("exam", "Does it pass a blind exam?", "blind exam on this version", 1 if now else 0, 1,
+            row("exam", "Was the blind exam measured on this version?", "blind exam on this version", 1 if now else 0, 1,
                 "%d of %d faults that nobody had seen were noticed on %s: with 95 %% confidence, at least %.1f %% of such faults would be.%s" % (
                     ex["detected"], ex["n"], ex["date"], 100 * ex["at_least"], "" if now else " The design or the test bench changed since.") if ex else
                 "Not yet. The scripts refuse it until everything above is done, because its faults can be used only once.",
                 "The one rate worth quoting: nobody could prepare for these faults.", "detection",
-                state="ok" if now else "old" if ex else "no", value="passed" if now else "out of date" if ex else "not yet"),
+                state="ok" if now else "old" if ex else "no",
+                value="%d of %d detected" % (ex["detected"], ex["n"]) if now else "out of date" if ex else "not yet"),
         ]
+
+        cov = self.coverage
+        if cov["goals"]:
+            required = [r for r in cov["rows"] if r["goal"]]
+            proofs.append(row("coverage", "Did the exported coverage meet its targets?", "External coverage",
+                              sum(not r["below"] for r in required), len(required) + len(cov["missing"]),
+                              "Each imported scope is checked separately. Missing metrics: " + (", ".join(cov["missing"]) or "none"),
+                              "The export must include all intended scopes. These counts cannot establish functional correctness.",
+                              "timing", state="old" if cov["stale"] else None,
+                              value="out of date" if cov["stale"] else None))
+        return proofs
 
     def _left(self):
         out = dict((g, []) for g, _ in GROUPS)
@@ -229,9 +254,15 @@ class Result(object):
         where = {"reader": "spec", "second-reader": "spec", "oracle": "spec", "hunter": "bugs", "skeptic": "bugs", "saboteur": "spec", "stimulus": "timing"}
         for t in self.tasks:
             if t.who == "person":
+                if t.todo == ["argos coverage stamp"]:
+                    out["you"].append({"text": t.title, "to": "coverage", "do": t.todo})
                 continue
             do = [x for x in t.todo if x.startswith("argos ")][:1]
             target = "tests?status=none" if "argos retry" in do else where.get(t.who, "detection")
+            if "argos coverage show" in do:
+                target = "coverage"
+            if "argos cross go" in do:
+                target = "timing"
             out["machine" if t.who == "script" else "agents"].append(
                 {"text": t.title, "do": do, "who": t.who if t.who != "script" else None, "to": target})
         return [[g, out[g]] for g, _ in GROUPS if out[g]]
@@ -264,8 +295,9 @@ class Result(object):
             return "incomplete", "Nothing is proven yet on this version", [
                 "The design or the test bench changed, or no regression has run. Older results do not count any more."]
         if bad:
-            title = "Not ready: %d of %d proofs are missing" % (len(bad), len(self.proof))
-            return "incomplete", title, [rest or "See what is left below."]
+            title = "Not ready: %d of %d proofs %s missing" % (len(bad), len(self.proof), "is" if len(bad) == 1 else "are")
+            reasons = [p["ask"] + " " + p["value"] + "." for p in bad]
+            return "incomplete", title, [rest] if rest else reasons
         return "ready", "Ready for your signature", [
             "All the evidence that this flow can give is there, on this version. Nobody can prove that no bug is left: read what the evidence does not say."]
 
@@ -282,8 +314,8 @@ class Result(object):
             out.append("each of the %d requirements was verified at the pins" % n)
         elif n:
             out.append("%d of %d requirements were verified at the pins" % (n, len(self.judged)))
-        if x["possible"] and x["done"] == x["possible"]:
-            out.append("all %s crossings of two events in time were seen" % n_(x["possible"]))
+        if x["possible"] and x["done"] == x["possible"] and not x["wrong"]:
+            out.append("all %s event crossings in time were seen" % n_(x["possible"]))
         if F["counted"]:
             out.append("%s of %s mistakes made on purpose were noticed%s" % (n_(F["detected"]), n_(F["counted"]), "" if c.trained else ", measurements incomplete or out of date"))
         return out
@@ -319,6 +351,10 @@ class Result(object):
         out += ["| Question | Answer | |", "|---|---|---|"]
         sign = {"ok": "yes", "part": "partly", "no": "no", "bad": "no", "old": "on an earlier version"}
         out += ["| %s | %s | %s |" % (p["ask"], sign[p["state"]], p["value"]) for p in self.proof]
+        cov = self.coverage
+        if cov["rows"] or cov["stale"]:
+            out += ["", "## External coverage", "", "Previous version" if cov["stale"] else
+                    "%d measurements, %d below target" % (len(cov["rows"]), sum(r["below"] for r in cov["rows"]))]
         if self.left:
             out += ["", "## What is left", ""]
             names = dict(GROUPS)
@@ -345,6 +381,7 @@ class Result(object):
                  "masked": bool(b.get("masked")), "replay": replay(b), "report": "index.html#" + b["id"]} for b in self.open]
         return {"name": self.cfg.name, "date": today(), "title": self.title, "why": self.why, "holds": self.holds,
                 "proof": self.proof, "left": self.left, "ready": self.ready, "verdict": self.verdict,
+                "coverage": self.coverage, "crossings": self.cross,
                 "stamp": self.case.st.stamp, "counts": self.runs, "open_bugs": bugs,
                 "problems": [r for r in self.simulations() if r["status"] != "pass"]}
 

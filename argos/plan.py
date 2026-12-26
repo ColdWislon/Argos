@@ -151,7 +151,17 @@ def tasks(cfg, limit=8, st=None):
         add("oracle", "Correct a wrong reason: %s declared impossible and seen all the same" % nb(c["wrong"], "crossing"), "argos cross list wrong")
     if c["missing"] + c["thin"]:
         add("script", "Look for the %d crossings in time that are missing, of %d" % (c["missing"] + c["thin"], c["possible"]), "argos cross go",
-            "What stays out of reach goes to the agent 'stimulus'.")
+            "Prioritize these missing or rare targets: " + ", ".join(cr.priorities(table, st.ev)[:6]),
+            "Add legal operations or starting states for gaps left by the automatic search.")
+    from .coverage import current
+    cov = current(cfg, st.stamp)
+    gaps = [r for r in cov["rows"] if r["below"]]
+    if cov["missing"]:
+        add("person", "Import current coverage for " + ", ".join(cov["missing"]), "argos coverage stamp")
+    if gaps:
+        add("stimulus", "Target %s below the coverage goal" % nb(len(gaps), "measurement"),
+            "argos coverage show", "Start with the least covered scopes. Add a directed scenario, then rerun the regression.",
+            "Request a fresh coverage export after changing the bench.")
     broken = set(f.get("req") for f in measured if f["status"] == DETECTED and st.current_fault(f))
     untested = [r for r in rq.all if r["id"] in code and r["id"] not in broken]
     if untested:

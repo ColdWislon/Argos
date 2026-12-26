@@ -61,6 +61,7 @@ class Wall(object):
         secret = [os.path.join(w, "sealed"), os.path.join(l, "sealed")]
         copies = [os.path.join(w, x) for x in ("injected", "rtl_fixed", "build", "ask", "campaign")]
         about_rtl = [os.path.join(l, x) for x in ("faults.jsonl", "hunts.jsonl", "bugs.jsonl", "fixes", "exams.jsonl")]
+        about_rtl.append(os.path.join(w, "coverage.json"))
         automatic = os.path.join(w, "auto")
         self.never_read = list(secret)
         if role != "lead":
@@ -74,7 +75,7 @@ class Wall(object):
         if role == "skeptic":
             self.never_read += [os.path.join(l, "hunts.jsonl")]
         here = os.path.dirname(os.path.abspath(__file__))
-        self.never_write = rtl + [cfg.path, l, here, automatic, os.path.join(w, "auto-lead.json"),
+        self.never_write = rtl + [cfg.path, l, here, automatic, os.path.join(w, "coverage.json"), os.path.join(w, "auto-lead.json"),
                                   os.path.join(w, "cards"), HOME] + cfg.spec_files()
         if role != "oracle":
             self.never_write += self.checks
@@ -136,6 +137,8 @@ class Wall(object):
         return None
 
     def command(self, cmd):
+        if re.search(r"\bargos\b.*\bcoverage\s+import\b", cmd):
+            return "external measurements must be imported by the user or CI"
         if self.role != "lead" and re.search(r"\bargos(?:\s+(?:-q|--quiet|(?:-c|--config)\s+\S+))*\s+(?:bg\s+)?auto\b", cmd):
             return "only the lead runs the verification plan"
         if re.search(r"argos(?:\.\w+)?(?:\s+-c\s+\S+|\s+-q|\s+--quiet)*\s+(?:approve\s+\S+\s+[^\s;|&]|reject\b|question\s+answer\b)", cmd):

@@ -15,6 +15,8 @@ argument-hint: "[nothing, REQ-012, report, or summary]"
 | something for a mail, a meeting, Jenkins | `python3 -m argos report`, then read `summary.md` next to the page |
 | what failed | `python3 -m argos triage`. For the details, run `python3 -m argos report` and link to `index.html#tests?status=problem`. Use the matching entry in `result.json` under `problems` for the exact replay command and link. |
 | how to require readiness in CI | `python3 -m argos report --require-ready` writes all four files, then exits 1 if signature is blocked or evidence is incomplete. Read `verdict`, `counts` and `open_bugs` in the new `result.json`. |
+| exported functional and code coverage | `python3 -m argos coverage show` or `index.html#coverage`. Report missing and stale exports. |
+| version changes | `index.html#progress`. Compare both counts and denominators and check whether the test bench changed. |
 | what to do now | `python3 -m argos next` |
 
 ## How to say it

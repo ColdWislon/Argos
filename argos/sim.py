@@ -7,12 +7,13 @@ import shutil
 
 from .cfg import Stop, say
 from .farm import Farm
+from .pins import expand_ports
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 
 # First match wins. Group 'id' names the checker, 'msg' says what happened.
 FAILURES = [re.compile(p, re.M) for p in (
-    r"^UVM_(?:ERROR|FATAL)(?! *:) .*? \[(?P<id>[^\]]+)\] (?P<msg>.*)$",
+    r"^(?P<uvm>UVM_(?:ERROR|FATAL))(?! *:) .*? \[(?P<id>[^\]]+)\] (?P<msg>.*)$",
     r"^\S*xmsim: \*E,ASRTST \((?P<where>[^)]*)\): (?:\(time [^)]*\) )?Assertion (?P<id>\S+) (?P<msg>.*)$",
     r"^(?:\[\d+\] )?%Error: (?P<where>\S+): Assertion failed in (?P<id>\S+?):? (?P<msg>.*)$",
     r"^(?:\S*xm\w+): \*(?P<id>[EF],\w+) ?(?P<msg>.*)$",
@@ -41,10 +42,19 @@ class Run(object):
     def __init__(self, d):
         self.dir, self.status, self.why = d, "none", ""
         self.id = self.msg = self.sig = None
+        self.check_failed = False
         self.checks, self.pins, self.seen, self.cycles, self.moves = {}, None, [], 0, {}
 
     def short(self):
         return {"status": self.status, "id": self.id, "sig": self.sig, "msg": (self.msg or "")[:300], "why": self.why}
+
+    def fault_verdict(self):
+        """A simulator failure alone cannot establish that the bench caught a fault."""
+        if self.status == "fail" and self.check_failed:
+            return "detected"
+        if self.status == "pass" and self.pins:
+            return "pass"
+        return "noresult"
 
 
 def signature(ident, msg):
@@ -63,11 +73,12 @@ def read_evidence(path):
     widths = {"C": 4, "X": 2, "S": 2, "T": 2, "R": 3, "G": 3, "A": 2, "N": 1}
     ev = {k: [] for k in widths}
     ev["N"] = None
+    seen = set()
     with open(path, errors="replace") as f:
         for line in f:
             line = line.rstrip()
             if line == "END":
-                return ev if ev["N"] is not None else None
+                return ev if ev["N"] is not None and not f.read().strip() else None
             kind, _, value = line.partition(" ")
             if kind not in widths:
                 continue
@@ -77,14 +88,33 @@ def read_evidence(path):
             counters = fields[-2:] if kind == "C" else fields[-1:]
             if not all(n.isdecimal() and len(n) <= 20 for n in counters):
                 return None
-            if kind in ("R", "X") and not re.fullmatch(r"[^=>:]+(?:=[^=>:]+|>[^=>:]+:[^=>:]+)", fields[-2]):
+            # finish() writes one aggregate per key. A repeated row would
+            # make a single simulation count as several independent runs.
+            names = fields[:-len(counters)]
+            key = (kind, tuple(names))
+            if key in seen or any(not item.strip() for item in names):
+                return None
+            seen.add(key)
+            if kind == "C" and int(fields[3]) > int(fields[2]):
+                return None
+            if kind != "N" and not int(counters[0]):
+                return None
+            if kind in ("R", "X") and not re.fullmatch(r"[^=>:]+(?:(?:=[^=>:]+){1,2}|>[^=>:]+:[^=>:]+)", fields[-2]):
                 return None
             if kind == "N":
-                if ev["N"] is not None:
-                    return None
                 ev["N"] = int(value)
             else:
                 ev[kind].append(fields)
+    return None
+
+
+def pin_signature(text):
+    """Only a complete, unambiguous hexadecimal signature can be compared."""
+    values = set(re.findall(r"^ARGOS_PINS[ \t]+(.*)$", text, re.M))
+    if len(values) == 1:
+        value = values.pop().strip()
+        if re.fullmatch(r"[0-9a-fA-F]+", value):
+            return value.lower()
     return None
 
 
@@ -105,8 +135,7 @@ def verdict(d, code, need_evidence=True):
         return r
     r.seen = [int(x) for x in re.findall(r"^ARGOS_SEEN (\d+)", text, re.M)]
     r.moves = dict((int(i), int(n)) for i, n in re.findall(r"^ARGOS_MOVES (\d+) (\d+)", text, re.M))
-    m = re.search(r"^ARGOS_PINS ([0-9a-f]+)", text, re.M)
-    r.pins = m.group(1) if m else None
+    r.pins = pin_signature(text)
     ev = read_evidence(os.path.join(d, "evidence.txt"))
     if ev:
         r.cycles = ev["N"]
@@ -119,13 +148,17 @@ def verdict(d, code, need_evidence=True):
         for m in p.finditer(text):
             if first is None or m.start() < first[0]:
                 g = m.groupdict()
-                first = (m.start(), g.get("id") or "ERROR", (g.get("msg") or "").strip())
+                msg = (g.get("msg") or "").strip()
+                # The assertion patterns capture a source location. Argos UVM
+                # checks prefix their message with the requirement identifier.
+                check = bool(g.get("where") or (g.get("uvm") and re.match(r"\[REQ-[\w.\-/]+\]", msg)))
+                first = (m.start(), g.get("id") or "ERROR", msg, check)
             break
     if INFRA.search(text) and not (first and first[1] not in ("ERROR",) and "UVM" in text):
         r.why = "tool or farm problem: " + INFRA.search(text).group(0)
         return r
     if first:
-        r.status, r.id, r.msg = "fail", first[1], first[2]
+        r.status, r.id, r.msg, r.check_failed = "fail", first[1], first[2], first[3]
         r.sig = signature(r.id, r.msg)
         return r
     if code in (124, 137):
@@ -139,6 +172,7 @@ def verdict(d, code, need_evidence=True):
         if bad:
             req, r.id = name.split("|", 1)
             r.status, r.msg = "fail", "[%s] evidence records %d failed checks" % (req, bad)
+            r.check_failed = True
             r.sig = signature(r.id, r.msg)
             return r
     summary = re.search(r"^(UVM_FATAL|UVM_ERROR)\s*:\s*(0*[1-9]\d*)\s*$", text, re.M)
@@ -221,16 +255,15 @@ class Sim(object):
         """One observer per port, bound to the top: the design is not modified."""
         c = self.cfg
         valid = dict(c.p.items("valid")) if c.p.has_section("valid") else {}
-        unknown = [k for k in valid if k not in [p["name"] for p in ports]]
+        names = {p[key] for p in ports for key in ("name", "root") if key in p}
+        unknown = sorted(set(valid) - names)
         if unknown:
             raise Stop("[valid]: %s is not a pin of %s" % (unknown[0], c.top))
         with open(path, "w") as f:
             f.write("// generated: observes every pin of %s\n" % c.top)
             for i, p in enumerate(ports):
-                if p["type"] == "user" and p["dir"] == "interface" or p["unpacked"]:
-                    f.write("// %s is not observed (interface or unpacked array)\n" % p["name"])
-                    continue
-                value = "(%s) ? %s : '0" % (valid[p["name"]], p["name"]) if p["name"] in valid else p["name"]
+                gate = valid.get(p["name"], valid.get(p.get("root")))
+                value = "(%s) ? %s : '0" % (gate, p["name"]) if gate else p["name"]
                 f.write("bind %s argos_pin #(.IDX(%d), .W($bits(%s)), .OUT(%d)) argos_pin_%d (.clk(%s), .v(%s));\n" % (
                     c.top, i, p["name"], p["dir"] == "output", i, c.clock, value))
             f.write("bind %s argos_pin_end argos_pin_end_i ();\n" % c.top)
@@ -240,7 +273,7 @@ class Sim(object):
         for f in self.cfg.rtl_files():
             for m in Reader(open(f, errors="replace").read(), self.cfg.words("project", "defines")).modules:
                 if m.name == self.cfg.top:
-                    return m.ports
+                    return expand_ports(self.cfg, m.ports)
         raise Stop("module %s not found in the RTL files" % self.cfg.top)
 
     def prepare(self, name, replace=None):
@@ -334,6 +367,8 @@ class Sim(object):
     def command(self, name, d, test, seed, extra=""):
         args = "+UVM_TESTNAME=%s +ARGOS_EVIDENCE=%s %s" % (test, os.path.join(d, "evidence.txt"),
                                                            extra.replace("{ledger}", self.cfg.ledger))
+        if self.cfg.flag("crossings", "triples"):
+            args += " +ARGOS_TRIPLES"
         return self.cfg.command("sim", "run", build=os.path.join(self.cfg.work, "build", name), dir=d,
                                 log=os.path.join(d, "run.log"), test=test, seed=seed, args=args)
 
@@ -355,11 +390,13 @@ class Sim(object):
             positions.append(len(out))
             out.append(None)
         codes = self.farm.run(jobs, label, limit or self.limit, typical_s)
+        if len(codes) != len(jobs):
+            raise Stop("incomplete %s batch: expected %d return codes, received %d" % (label, len(jobs), len(codes)))
         for pos, (d, _), code in zip(positions, jobs, codes):
             out[pos] = verdict(d, code, self.need_evidence)
         if not keep:
             for r in out:
-                if r.status != "none":
+                if r.fault_verdict() != "noresult":
                     shutil.rmtree(r.dir, ignore_errors=True)
         return out
 

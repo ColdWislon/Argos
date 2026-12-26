@@ -43,4 +43,6 @@ Argos does not keep waves. Take the command in `cmd.sh` of the run directory and
 
 ## Coverage
 
-Argos does not steer by coverage. Coverage says that a line was executed, not that somebody would have noticed a mistake in it. Use it as an alarm: a line that is never executed is a hole. If the process of the project asks for the numbers, add `-coverage all` to the build and `-covworkdir {dir}/cov_work -covtest run -covoverwrite` to the run, then merge with IMC. A vManager session can start the same tests: keep Argos for the verdicts and the evidence.
+Coverage guides stimulus when a metric is below its configured target. Coverage says that a line was executed, not that somebody would have noticed a mistake in it. Use it as an alarm: a line that is never executed is a hole. If the process of the project asks for the numbers, add `-coverage all` to the build and `-covworkdir {dir}/cov_work -covtest run -covoverwrite` to the run, then merge with IMC. A vManager session can start the same tests: keep Argos for the verdicts and the evidence.
+
+For a measured regression, record `python3 -m argos coverage stamp` before collecting coverage. The user or CI imports the merged CSV with `python3 -m argos coverage import export.csv --stamp <saved-id>`. Use columns `scope,metric,covered,total` with integer counts. Each export replaces the previous one. Read `python3 -m argos coverage show` and check for stale or missing measurements. Refer to the README for supported layouts and optional thresholds.

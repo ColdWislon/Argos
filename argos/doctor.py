@@ -88,15 +88,14 @@ def doctor(cfg):
         loud, _ = camp.build(loud, "doctor_")
         got = sim.run("doctor_live", [(os.path.join(d, "f%d" % f.num), test, 1, "+ARGOS_FAULT=%d" % f.num) for f in loud], "doctor")
         moved = [g for g in got if g.pins != a.pins or g.status != a.status]
-        seen = [g for g in got if g.status in ("fail", "hang")]
+        caught.extend((f.num, g) for f, g in zip(loud, got) if g.fault_verdict() == "detected")
         if not moved:
             raise Stop("%d faults were switched on and nothing changed: is the copy with faults really the one simulated?\n"
                        "Look at %s/build/doctor_live/files.f" % (len(got), cfg.work))
-        if not seen:
-            raise Stop("%d faults changed the pins and the test never failed: failures are not detected" % len(moved))
-        caught.extend((f.num, g) for f, g in zip(loud, got) if g.status == "fail")
+        if not caught:
+            raise Stop("no injected fault triggered an identifiable check or assertion. Inspect the doctor logs in %s" % d)
         return "%d of %d gross faults make %s fail, for example %s\n%d faults possible in this RTL, %d construct(s) not read" % (
-            len(seen), len(got), test, seen[0].id, len(faults), len(skipped))
+            len(caught), len(got), test, caught[0][1].id, len(faults), len(skipped))
 
     def early():
         t0 = time.time()
@@ -105,10 +104,12 @@ def doctor(cfg):
         got = sim.run("doctor_live", [(os.path.join(d, "e%d" % n), test, 1, "+ARGOS_FAULT=%d %s" % (n, FIRST_ERROR))
                                       for n, _ in caught], "doctor")
         t2 = time.time()
-        for (n, _), x, y in zip(caught, full, got):
-            if (x.status, x.id, x.msg) != (y.status, y.id, y.msg):
-                raise Stop("fault %d: %s to the end, %s when stopped at the first error.\nCompare %s and %s" % (
-                    n, x.id or x.status, y.id or y.status, x.dir, y.dir))
+        if len(full) != len(caught) or len(got) != len(caught):
+            raise Stop("incomplete replay of the detected faults")
+        for (n, original), x, y in zip(caught, full, got):
+            if any(r.fault_verdict() != "detected" or (r.id, r.msg) != (original.id, original.msg) for r in (x, y)):
+                raise Stop("fault %d: expected %s, got %s to the end and %s when stopped at the first error.\nCompare %s and %s" % (
+                    n, original.id, x.id or x.status, y.id or y.status, x.dir, y.dir))
         late = [y for x, y in zip(full, got) if errors(x) > 1 and errors(y) > 1]
         if late:
             return ("%d of %d runs went on after their first error: the results are right, but the campaigns take longer.\n"

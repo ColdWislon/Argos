@@ -18,6 +18,30 @@ DETECTED, VISIBLE, ABSORBED, UNEXERCISED = "detected", "visible", "absorbed", "u
 SETTLED = ("equivalent", "tolerated")        # dispositions that need a reason
 
 
+def record_fault(result, key, reference, run, req_field="req"):
+    """Keep the first proven detection. A lost comparison leaves a miss uncertain."""
+    previous = result.get(key, {}).get("status")
+    if previous == DETECTED:
+        return
+    test, seed, extra, pins = reference
+    row = {"test": test, "seed": seed, "extra": extra}
+    verdict = run.fault_verdict()
+    if verdict == DETECTED:
+        match = re.match(r"\[([\w.\-/]+)\]", run.msg or "")
+        row.update(status=DETECTED, by=run.id, msg=(run.msg or "")[:160])
+        row[req_field] = match.group(1) if match else None
+    elif previous == "noresult":
+        return
+    elif verdict == "noresult":
+        row.update(status="noresult", why=run.why or run.id or "missing pin data")
+    elif previous == VISIBLE:
+        return
+    else:
+        row["status"] = VISIBLE if run.pins != pins else ABSORBED
+    result[key] = row
+    return verdict == DETECTED
+
+
 class Campaign(object):
     def __init__(self, cfg, quiet=False):
         self.cfg, self.sim, self.led, self.silent = cfg, Sim(cfg, quiet), Ledger(cfg), None
@@ -96,6 +120,8 @@ class Campaign(object):
         t0 = time.time()
         got = self.sim.run(tag + "screen", [(os.path.join(self.base, "screen", self.name(r)), r[0], r[1], r[2]) for r in runs],
                            "screening")
+        if len(got) != len(runs):
+            raise Stop("incomplete screening batch: check the simulator logs")
         self.typical = max(0.2, (time.time() - t0) * min(self.sim.farm.jobs, len(runs)) / len(runs))
         seen = {}
         for r, x in zip(runs, got):
@@ -188,18 +214,11 @@ class Campaign(object):
             if not jobs:
                 continue
             got = self.sim.run(tag + "live", jobs, "faults", keep=False, typical_s=self.typical, limit=max(15, int(20 * self.typical)))
+            if len(got) != len(who):
+                raise Stop("incomplete fault batch: check the simulator logs")
             for (n, r), x in zip(who, got):
-                old, at = result.get(n, {}), {"test": r[0], "seed": r[1], "extra": r[2]}
-                if old.get("status") == DETECTED and not (old["by"] == "HANG" and x.status == "fail"):
-                    continue
-                if x.status in ("fail", "hang"):
-                    m = re.match(r"\[([\w.\-/]+)\]", x.msg or "")
-                    result[n] = dict(at, status=DETECTED, by=x.id, req=m.group(1) if m else None, msg=(x.msg or "")[:160])
+                if record_fault(result, n, r, x):
                     kills[r[0]] = kills.get(r[0], 0) + 1
-                elif x.status == "pass" and x.pins != r[3]:
-                    result[n] = dict(at, status=VISIBLE)
-                elif x.status == "pass" and "status" not in old:
-                    result[n] = dict(at, status=ABSORBED)
             for n in list(left):
                 if result.get(n, {}).get("status") == DETECTED or not left[n]:
                     del left[n]
@@ -228,15 +247,10 @@ class Campaign(object):
         for r in rows:
             r["stamp"] = stamp
             old = known.get(r["key"], {})
-            for k in ("settled", "reason", "settled_by"):
-                if k in old:
-                    r[k] = old[k]
-            if old.get("status") == DETECTED and r["status"] != DETECTED:
+            if old.get("status") == DETECTED and r["status"] not in (DETECTED, "noresult"):
                 r["was"] = "%s in %s/%s" % (old.get("by"), old.get("test"), old.get("seed"))
                 lost.append(r)
-            if r["status"] == DETECTED and r.get("settled"):         # it was declared harmless, and a checker sees it
-                for k in ("settled", "reason", "settled_by"):
-                    r.pop(k, None)
+            keep_settlement(r, old)
             known[r["key"]] = r
         self.led.save("faults", [r for k, r in sorted(known.items()) if k in here or r.get("sealed")])
         s = summary([r for r in known.values() if r["key"] in here])
@@ -298,12 +312,21 @@ class Campaign(object):
         return exam, rows
 
 
+def keep_settlement(row, old):
+    """Keep a previous disposition only while the measurement supports it."""
+    if row["status"] in (DETECTED, "noresult") or (row["status"] == VISIBLE and old.get("settled") == "equivalent"):
+        return
+    for key in ("settled", "reason", "settled_by"):
+        if key in old:
+            row[key] = old[key]
+
+
 def summary(rows):
     c = {}
     for r in rows:
-        k = r.get("settled") or r["status"]
+        k = "noresult" if r["status"] == "noresult" else r.get("settled") or r["status"]
         c[k] = c.get(k, 0) + 1
     counted = sum(c.get(k, 0) for k in (DETECTED, VISIBLE, ABSORBED, UNEXERCISED))
-    t = [r for r in rows if r["kind"] in TEMPORAL and not r.get("settled")]
+    t = [r for r in rows if r["kind"] in TEMPORAL and not r.get("settled") and r["status"] != "noresult"]
     return {"counts": c, "counted": counted, "detected": c.get(DETECTED, 0),
             "temporal": [len([r for r in t if r["status"] == DETECTED]), len(t)]}

@@ -9,7 +9,7 @@ Answer the question that was asked, in the person's language, in a few sentences
 
 ## In one minute
 
-Argos looks for bugs in a digital block, then shows why a quiet result can be trusted. It does not steer by coverage: coverage says that a situation happened, not that a mistake would have been noticed.
+Argos looks for bugs in a digital block, then shows why a quiet result can be trusted. Imported coverage can guide stimulus. A covered event alone does not establish that a mistake would have been noticed.
 
 The specification becomes requirements. An agent who never sees the RTL writes the checks. An engine crosses the events in time. Faults are injected to test the environment itself. Hunters attack the RTL. A script, `argos next`, decides what comes next, and a person decides what the specification means and what is accepted.
 

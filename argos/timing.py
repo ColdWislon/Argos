@@ -5,6 +5,7 @@ the same cycle. A crossing is an ordered pair of events and a distance:  a=b  sa
 a>b:2,  a>b:3-5. The environment counts them at the pins. This module says which ones are still missing."""
 import fnmatch
 import hashlib
+from itertools import combinations, permutations
 import os
 import re
 
@@ -64,10 +65,9 @@ def same(a, b):
 
 
 def split(cell):
-    """'a=b' or 'a>b:3-5' -> (a, b, span)"""
+    """Return all participating events followed by the distance, including '=' for triples."""
     if "=" in cell:
-        a, b = cell.split("=")
-        return a, b, "="
+        return tuple(cell.split("=")) + ("=",)
     a, rest = cell.split(">")
     b, s = rest.split(":")
     return a, b, s
@@ -79,6 +79,9 @@ class Crossings(object):
         self.e = self.led.events()
         self.events, self.states = self.e["events"], self.e["states"]
         self.ports = self.e.get("ports", {})
+        if cfg.get("crossings", "triples", "no").lower() not in ("yes", "true", "1", "on", "no", "false", "0", "off"):
+            raise Stop("[crossings] triples must be yes or no")
+        self.triples = cfg.flag("crossings", "triples")
         self.need = cfg.num("crossings", "min_hits", 3)
         self.need_runs = cfg.num("crossings", "min_runs", 2)
 
@@ -103,7 +106,7 @@ class Crossings(object):
             if not x.get("cells") or len(str(x.get("why", "")).split()) < 3:
                 bad.append('each "impossible" needs {"cells": "pattern", "why": "...", "clause": "..."}')
             for p in str(x.get("cells", "")).split():
-                if not re.match(r"^[\w@*?]+(=[\w@*?]+|>[\w@*?]+(:(1|2|3-5|\*))?)$", p):
+                if not re.match(r"^[\w@*?]+((?:=[\w@*?]+){1,2}|>[\w@*?]+(:(1|2|3-5|\*))?)$", p):
                     bad.append("cannot read the pattern %s. Examples: reset=*  reset>@apb:1  push>pop_empty:2" % p)
         return bad
 
@@ -146,15 +149,40 @@ class Crossings(object):
         """All the crossings between events (derived events are left out): cell -> reason when impossible."""
         base = sorted(n for n, v in self.events.items() if not v.get("of"))
         out = {}
+        same_reasons = {(a, b): self.why_not(a, b, "=") for a, b in combinations(base, 2)}
         for a in base:
             for b in base:
                 if names and a not in names and b not in names:
                     continue
                 if a < b:
-                    out[same(a, b)] = self.why_not(a, b, "=")
+                    out[same(a, b)] = same_reasons[a, b]
                 for s in SPANS:
                     out["%s>%s:%s" % (a, b, s)] = self.why_not(a, b, s)
+        if self.triples:
+            exclusions = [(pattern.split("="), rule["why"]) for rule in self.e["impossible"]
+                          for pattern in rule["cells"].split() if pattern.count("=") == 2]
+            for group in combinations(base, 3):
+                if names and not any(n in names for n in group):
+                    continue
+                why = next((same_reasons[p] for p in combinations(group, 2) if same_reasons[p]), None)
+                if not why:
+                    for pattern, reason in exclusions:
+                        if any(all(self.port(n) == p[1:] if p.startswith("@") else fnmatch.fnmatchcase(n, p)
+                                   for n, p in zip(order, pattern)) for order in permutations(group)):
+                            why = reason
+                            break
+                out["=".join(group)] = why
         return out
+
+    def priorities(self, table, ev):
+        """Unseen, high-risk targets first. Break ties with independent run and hit counts."""
+        high = {n for r in self.led.load("requirements") if r.get("risk") == "high" for n in r.get("events", [])}
+
+        def rank(cell):
+            events = split(cell)[:-1]
+            return (table[cell] != "missing", -len(high.intersection(events)), -len(events),
+                    ev.cell_runs.get(cell, 0), ev.cells.get(cell, 0), cell)
+        return sorted((k for k, v in table.items() if v in ("missing", "thin")), key=rank)
 
     def table(self, ev, names=None, req=None):
         """Status of each crossing: done, thin (seen, not enough), missing, impossible, wrong (declared impossible, seen).
@@ -202,6 +230,14 @@ class Aims(object):
         """'push=flush push>flush:1' typed by somebody who wants to see these crossings now."""
         cells, known = [], Crossings(cfg).events
         for c in re.split(r"[\s,]+", text.strip()):
+            if re.fullmatch(r"\w+=\w+=\w+", c):
+                group = sorted(c.split("="))
+                if not cfg.flag("crossings", "triples"):
+                    raise Stop("enable triples = yes in [crossings] before requesting a triple")
+                if len(set(group)) != 3 or not all(n in known for n in group):
+                    raise Stop("a triple needs three distinct declared events")
+                cells.append("=".join(group))
+                continue
             m = re.match(r"^(\w+)(?:=(\w+)|>(\w+):(1|2|3-5))$", c)
             if not m:
                 raise Stop("cannot read the crossing '%s'. Examples: push=flush  push>flush:1  push>flush:3-5" % c)

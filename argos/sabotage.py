@@ -5,11 +5,10 @@ with `ON, which is true only when the fault is switched on:   old: "if (flush)" 
 import base64
 import json
 import os
-import re
 import time
 import zlib
 
-from .campaign import DETECTED, Campaign
+from .campaign import DETECTED, Campaign, keep_settlement, record_fault
 from .cfg import Stop, say
 from .ledger import Ledger, today
 from .req import Requirements
@@ -176,17 +175,10 @@ class Sabotage(object):
                             who.append((r["key"], p))
                 got = self.camp.sim.run(name, jobs, "violations", keep=False, typical_s=usual,
                                         limit=max(30, int(20 * usual))) if jobs else []
+                if len(got) != len(who):
+                    raise Stop("incomplete violation batch: check the simulator logs")
                 for (k, p), x in zip(who, got):
-                    old, at = result.get(k, {}), {"test": p[0], "seed": p[1], "extra": p[2]}
-                    if old.get("status") == DETECTED:
-                        continue
-                    if x.status in ("fail", "hang"):
-                        m = re.match(r"\[([\w.\-/]+)\]", x.msg or "")
-                        result[k] = dict(at, status=DETECTED, by=x.id, caught_req=m.group(1) if m else None, msg=(x.msg or "")[:160])
-                    elif x.status == "pass" and x.pins != p[3]:
-                        result[k] = dict(at, status="visible")
-                    elif x.status == "pass" and "status" not in old:
-                        result[k] = dict(at, status="absorbed")
+                    record_fault(result, k, p, x, "caught_req")
                 left = dict((k, v) for k, v in left.items() if v and result.get(k, {}).get("status") != DETECTED)
                 if not left:
                     break
@@ -198,10 +190,7 @@ class Sabotage(object):
             row = {"key": r["key"], "kind": "violation", "stamp": state.stamp, "req": r["req"], "file": os.path.relpath(r["file"], self.cfg.root),
                    "module": "", "unit": "", "line": 0, "old": "", "new": "", "runs": len(pool), "date": today(), "sealed": True}
             row.update(result.get(r["key"], {"status": "noresult"}))
-            old = known.get(r["key"], {})
-            for k in ("settled", "reason", "settled_by"):
-                if k in old:
-                    row[k] = old[k]
+            keep_settlement(row, known.get(r["key"], {}))
             known[r["key"]] = row
             out.append(row)
         self.led.save("faults", [r for _, r in sorted(known.items())])

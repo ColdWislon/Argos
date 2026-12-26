@@ -5,7 +5,7 @@ direction: from a requirement to its tests, from a test to the mistakes that it 
 import os
 import re
 
-from .sim import read_evidence, run_name
+from .sim import pin_signature, read_evidence, run_name
 from .timing import split
 
 
@@ -27,8 +27,8 @@ def note(links, test, ev):
 
 
 def pair(cell):
-    """The two events of a crossing, whatever their order and distance."""
-    return "&".join(sorted(split(cell)[:2]))
+    """The events of a crossing, whatever their order and distance."""
+    return "&".join(sorted(split(cell)[:-1]))
 
 
 def recover(work, runs, parts):
@@ -48,9 +48,8 @@ def recover(work, runs, parts):
                 log = open(os.path.join(d, "run.log"), errors="replace").read()
             except OSError:
                 continue
-            m = re.search(r"^ARGOS_PINS ([0-9a-f]+)", log, re.M)
             ev = read_evidence(os.path.join(d, "evidence.txt"))
-            if ev and m and m.group(1) == r.get("pins"):
+            if ev and r.get("pins") and pin_signature(log) == r["pins"]:
                 note(links, test, ev)
                 break
     return links
@@ -92,8 +91,7 @@ def collect(cfg, case, base):
     tests = sorted(set(st.split(k)[0] for k in st.runs) | set(cfg.tests()))
     pairs, values = {}, set(v for x in ev.req_cfg.values() for g in x for v in g.split(",") if "=" in v)
     for c, v in case.table.items():
-        a, b, _ = split(c)
-        if a in base and b in base and v != "impossible":
+        if all(n in base for n in split(c)[:-1]) and v != "impossible":
             p = pairs.setdefault(pair(c), [0, 0, 0])             # possible, seen often enough, never seen
             p[0] += 1
             p[1] += v in ("done", "wrong")
@@ -129,6 +127,6 @@ def collect(cfg, case, base):
         "req_values": dict((r, flat(x, vat)) for r, x in under.items()),
         "kept": [kept, len([1 for r in st.runs.values() if r["status"] == "pass"])],
         "faults": [[f["key"], f["file"], f["line"], f["kind"], f.get("old", ""), f.get("new", ""),
-                    "harmless" if f.get("settled") else "noticed" if f["status"] == DETECTED else f["status"], f.get("req"),
+                    "noresult" if f["status"] == "noresult" else "harmless" if f.get("settled") else "noticed" if f["status"] == DETECTED else f["status"], f.get("req"),
                     f.get("by"), f.get("test"), f.get("seed"), f.get("extra") or "", f.get("msg") or ""]
                    for f in sorted(case.faults, key=lambda f: (f["file"], f["line"], f["key"]))]}

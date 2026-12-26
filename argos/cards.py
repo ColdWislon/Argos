@@ -59,7 +59,9 @@ def words(cells):
         if not m:
             return [cells]
         a, how, b, d = m.groups()
-        if how == "=":
+        if x.count("=") == 2:
+            out.append("%s in the same cycle" % listed([name(n) for n in x.split("=")], "and"))
+        elif how == "=":
             hit = [t for t in together if t[0] == a]
             hit[0][1].append(name(b)) if hit else together.append((a, [name(b)]))
         else:

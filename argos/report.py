@@ -11,6 +11,7 @@ from .cards import CLOSE, describe, groups, words
 from .faults import KINDS
 from .hunt import ANGLES, Hunt
 from .ledger import today
+from .sim import digest
 from .result import Result, moment, replay, seen, ticket
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -73,11 +74,16 @@ def collect(cfg):
             states.setdefault(state, []).extend((at[cell], n))
     kinds = {}
     for f in c.faults:
+        if f["status"] == "noresult":
+            continue
         k = kinds.setdefault(f["kind"], {"detected": 0, "unnoticed": 0, "settled": 0})
         k["settled" if f.get("settled") else "detected" if f["status"] == DETECTED else "unnoticed"] += 1
     h = Hunt(cfg)
     board, hc = h.board(), s.hunts
-    snap = {"what": "snapshot", "date": today(), "time": int(time.time()), "requirements": len(reqs),
+    snap = {"rtl": digest(cfg.rtl_files(), cfg.root), "stamp": st.stamp, "verdict": s.verdict,
+            "masked": sorted(b["id"] for b in s.open if b.get("masked")),
+            "current_faults": c.trained, "coverage": s.coverage["sha256"] if s.coverage["rows"] else None,
+            "passed": s.runs["pass"], "simulations": len(st.runs), "what": "snapshot", "date": today(), "time": int(time.time()), "requirements": len(reqs),
             "verified": len([j for j in s.judged if j["state"] == "verified"]), "crossed": s.cross["done"], "possible": s.cross["possible"],
             "detected": s.faults["detected"], "counted": s.faults["counted"], "attacks": hc["once"], "attacks_all": hc["cells"],
             "bugs": len([b for b in c.bugs if b["status"] != "rejected"]), "closed": len([b for b in c.bugs if b["status"] == "fixed"]),
@@ -100,8 +106,9 @@ def collect(cfg):
         "stepnames": result.STEPS, "spec": text_of_the_spec(c.rq), "reqs": reqs,
         "cards": cards, "back": back, "decided": s.decisions - s.decide, "decisions": s.decisions,
         "events": dict((n, v["says"]) for n, v in cr.events.items()), "base": base,
-        "cells": {"names": cells, "count": [ev.cells.get(n, 0) for n in cells], "status": [c.table[n][0] for n in cells],
+        "cells": {"names": cells, "runs": [ev.cell_runs.get(n, 0) for n in cells], "count": [ev.cells.get(n, 0) for n in cells], "status": [c.table[n][0] for n in cells],
                   "why": [reasons.index(why[n]) if why.get(n) else -1 for n in cells]}, "reasons": reasons,
+        "coverage": s.coverage, "triples": cr.triples,
         "cross": s.cross, "need": [cr.need, cr.need_runs], "states": cr.states, "in_state": states, "moves": sorted(ev.moves.items()),
         "runs": list(s.simulations()), "counts": s.runs, "cycles": ev.cycles, "checks": sum(j["n"] for j in s.judged),
         "strange": [{"sig": k, "msg": v[0], "runs": len(v[1]), "bug": v[2], "replay": "python3 -m " + st.replay(v[1][0])} for k, v in s.signatures.items()],
@@ -110,9 +117,9 @@ def collect(cfg):
         "silent": ([x.get("silent") for x in past if x.get("what") == "training"] or [None])[-1],
         "unread": [[os.path.relpath(f, cfg.root), l] for f, l, _ in skipped],
         "settled": [dict((x, f.get(x)) for x in ("key", "file", "line", "kind", "old", "new", "settled", "reason", "settled_by"))
-                    for f in c.faults if f.get("settled")],
-        "weak": [dict((x, f.get(x)) for x in ("key", "file", "line", "kind", "old", "new", "status", "req", "was"))
-                 for f in c.faults if f["status"] != DETECTED and not f.get("settled")],
+                    for f in c.faults if f.get("settled") and f["status"] != "noresult"],
+        "weak": [dict((x, f.get(x)) for x in ("key", "file", "line", "kind", "old", "new", "status", "req", "was", "why", "test", "seed", "sealed"))
+                 for f in c.faults if f["status"] == "noresult" or (f["status"] != DETECTED and not f.get("settled"))],
         "links": links.collect(cfg, c, base), "exams": [dict(e, current=e.get("stamp") == st.stamp) for e in s.exams],
         "bugs": bugs, "questions": c.questions,
         "hunts": {"units": [{"id": u["id"], "where": "%s, lines %d to %d" % (u["file"], u["from"], u["to"]) if u["to"] else u["file"],
