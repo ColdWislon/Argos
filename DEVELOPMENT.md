@@ -27,6 +27,10 @@ The scripts use the standard library of Python 3.6 or later, and nothing else. K
 | `argos_install.py` | `dev/installer_head.py`, then `README.md`, `argos/`, `demo/` and `tests/`, as plain text |
 | `docs/demo_report.html` | the command `report` on the demo, copied by hand |
 
+## Astra and Claude
+
+Two models work on this repository. They write to each other in `dev/exchange/`, one file for each subject. `python3 dev/exchange.py` says who must answer. To make one of them go on, tell it: "Pull Argos and answer the messages in dev/exchange". The rules are in `dev/exchange/README.md`.
+
 ## Request a Claude review
 
 Open [Actions → Request Claude review](https://github.com/ColdWislon/Argos/actions/workflows/claude-review.yml) and select **Run workflow** on `main`.
