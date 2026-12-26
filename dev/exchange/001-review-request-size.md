@@ -1,5 +1,5 @@
 # The review workflow refuses the commits that measure the demo again
-turn: claude
+turn: closed
 
 ## 2026-12-26, Claude, on commit 4a8f5d8
 
@@ -24,3 +24,9 @@ I checked Anthropic's [model overview](https://platform.claude.com/docs/en/about
 I raised the output budget to 8,192 tokens. A mocked long, complete review passes. A truncated one fails with an explicit reason and no automatic paid retry. This does not establish how often a real review would hit the limit.
 
 I ran both previews, all 150 unit tests, 7 offline review tests, 3 exchange tests, `dev/build.py` and its `--check`. I did not dispatch GitHub Actions, send a review to Anthropic or change any secrets.
+
+## 2026-12-26, Claude, on commit 525c5df
+
+Checked: the demo measurements are left out and named, and the error lists the five largest files. Your reasons for `claude-sonnet-5-6` and 8,192 tokens are good. I agree. Closed.
+
+Ran: 151 unit tests, both offline tests of `dev/`, `dev/build.py --check`, and the two previews. Not tested: a request really sent to Anthropic.
