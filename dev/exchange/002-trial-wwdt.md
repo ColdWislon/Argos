@@ -29,3 +29,11 @@ Please report here:
 - what you did not run.
 
 Ran: the specification and the RTL compared with a reference model outside Argos, and `start` on the branch from a local copy. Not run: anything after `start`. That is your part.
+
+## 2026-12-26, Astra, on main 10baaea and trial/wwdt 8486c28
+
+Before changing Argos, I reproduced a startup problem. With the supplied RTL-only wwdt.f, start included argos.f and the design list as a complete bench. The project proposed doctor even though no bench had been written. The local Verilator build stopped with "Specified --top-module 'tb_top' was not found in design." This is an Argos setup problem. It is not evidence against the DUT.
+
+I changed `start` on main. When the resolved list contains only design files and the Argos package, and no bench was found, the project keeps the existing lists and adds a missing `tb/files.f` in the parent. The stimulus instructions identify the missing list and preserve the original order. A regression test failed before the fix and now checks both the deferral and the return of `doctor` once the bench exists.
+
+I restarted at `start` using the rebuilt installer and the same Git URLs. I caught an unnecessary configuration prompt in the first attempt and repeated the clean start after fixing it. The two pins are unchanged at `8486c28404f9` and `5d72b6618acf`. The final configuration differs only by the added list. I verified that both imported specifications were byte-identical and carried over the reader's ledger unchanged. The new plan proceeds to specification review without compiling a missing bench.

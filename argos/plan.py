@@ -100,8 +100,16 @@ def tasks(cfg, limit=8, st=None):
         add("oracle", "Declare the events and states to cross in time", "argos events help")
     if not bench:
         if any(r["id"] not in unsure for r in rq.all):
+            lists = cfg.words("project", "files")
+            missing_lists = [f for f in lists if not os.path.exists(cfg.dir(f))]
+            location = "Create %s using $ARGOS_ROOT paths. " % ", ".join(missing_lists)
+            if len(missing_lists) < len(lists):
+                location += "Preserve the existing file lists and compile order."
+            else:
+                location += "List $ARGOS_HOME/sv/argos_pkg.sv first, then the RTL and the bench."
             add("stimulus", "Write the test bench: there is none yet",
-                "Instantiate %s as dut under the simulation top in the verification project. Keep the RTL checkout unchanged." % cfg.top, "Its file list goes in %s, with argos/sv/argos_pkg.sv first." % cfg.get("project", "files"),
+                "Instantiate %s as dut under the simulation top in the verification project. Keep the RTL checkout unchanged." % cfg.top,
+                location,
                 "An example that compiles: argos/example (demo/tb in the kit). Then: argos doctor")
         return out[:limit]                                       # checks need a bench to live in
     code = implemented(cfg)

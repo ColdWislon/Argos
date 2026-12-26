@@ -5958,8 +5958,16 @@ if __name__ == "__main__":
 #|        add("oracle", "Declare the events and states to cross in time", "argos events help")
 #|    if not bench:
 #|        if any(r["id"] not in unsure for r in rq.all):
+#|            lists = cfg.words("project", "files")
+#|            missing_lists = [f for f in lists if not os.path.exists(cfg.dir(f))]
+#|            location = "Create %s using $ARGOS_ROOT paths. " % ", ".join(missing_lists)
+#|            if len(missing_lists) < len(lists):
+#|                location += "Preserve the existing file lists and compile order."
+#|            else:
+#|                location += "List $ARGOS_HOME/sv/argos_pkg.sv first, then the RTL and the bench."
 #|            add("stimulus", "Write the test bench: there is none yet",
-#|                "Instantiate %s as dut under the simulation top in the verification project. Keep the RTL checkout unchanged." % cfg.top, "Its file list goes in %s, with argos/sv/argos_pkg.sv first." % cfg.get("project", "files"),
+#|                "Instantiate %s as dut under the simulation top in the verification project. Keep the RTL checkout unchanged." % cfg.top,
+#|                location,
 #|                "An example that compiles: argos/example (demo/tb in the kit). Then: argos doctor")
 #|        return out[:limit]                                       # checks need a bench to live in
 #|    code = implemented(cfg)
@@ -11093,6 +11101,18 @@ if __name__ == "__main__":
 #|    return text
 #|
 #|
+#|def design_only(cfg):
+#|    """Recognize a design list without guessing what an unresolved list contains."""
+#|    try:
+#|        rtl = set(cfg.rtl_files())
+#|        entries = cfg.file_list(keep_env=True)
+#|    except Stop:
+#|        return False
+#|    files = {path for kind, path in entries if kind == "file"}
+#|    files.discard(os.path.join(HERE, "sv", "argos_pkg.sv"))
+#|    return bool(files) and files <= rtl
+#|
+#|
 #|def configure(root, got, block, sim=None, farm=None):
 #|    """Writes argos.cfg from what the repositories hold."""
 #|    places = [s.dir(root) for s in got if not library(s.dir(root))]               # UVM itself is not the block
@@ -11121,6 +11141,8 @@ if __name__ == "__main__":
 #|    found["sim"], found["farm"], found["uvm"] = sim or found["sim"], farm or found["farm"], uvm(root, got)
 #|    text = guess.fill(open(os.path.join(HERE, "argos.cfg.example"), encoding="utf-8").read(), found)
 #|    have = open(os.path.join(root, found["files"][0]), errors="replace").read() if found["files"] else ""
+#|    lists = found["files"][:]
+#|    check_lists = len(found["lists"]) != 1
 #|    if have and "argos_pkg.sv" not in have:
 #|        rtl = sorted(set(os.path.relpath(f, root) for pat in found["rtl"] for f in glob.glob(os.path.join(root, pat))))
 #|        alone = not any(os.path.basename(f) in have or re.search(r"(^|\s)-[fF]\s", have) for f in rtl)         # the design lives elsewhere: its list too
@@ -11129,14 +11151,20 @@ if __name__ == "__main__":
 #|            f.write("// Compiled before your own list, which stays as it is.\n$ARGOS_HOME/sv/argos_pkg.sv\n")
 #|            if alone:
 #|                f.write("// Your list does not name the design. The packages come first: check the order.\n" + "".join("$ARGOS_ROOT/%s\n" % x for x in rtl))
-#|        text = guess.setting(text, "project", "files", "argos.f\n         " + found["files"][0], "" if len(found["lists"]) == 1 and not alone else "CHECK")
-#|    else:
-#|        text = guess.setting(text, "project", "files", found["files"][0], "" if len(found["lists"]) == 1 else "CHECK") if found["files"] else text
+#|        lists.insert(0, "argos.f")
+#|        check_lists = check_lists or alone
+#|    comment = "CHECK" if check_lists else ""
+#|    if lists:
+#|        text = guess.setting(text, "project", "files", "\n         ".join(lists), comment)
 #|    for s in got:
 #|        text = guess.setting(text, "sources", s.name, s.line())
 #|    with open(os.path.join(root, "argos.cfg"), "w", encoding="utf-8") as f:
 #|        f.write(text)
 #|    updated = copy_bench(root, got, found, text)
+#|    if lists and found["rtl"] and not found["environment"] and design_only(Config(os.path.join(root, "argos.cfg"))):
+#|        lists.append("tb/files.f")
+#|        updated = guess.setting(text, "project", "files", "\n         ".join(lists), comment)
+#|        say("The list contains only the design. Add the bench in tb/files.f with paths from $ARGOS_ROOT.")
 #|    if updated != text:
 #|        with open(os.path.join(root, "argos.cfg"), "w", encoding="utf-8") as f:
 #|            f.write(updated)
@@ -20387,6 +20415,27 @@ if __name__ == "__main__":
 #|        self.git(self.ip, "init", "-q")
 #|        (self.ip / "ip.sv").write_text(base.RTL)
 #|        self.first = self.commit(self.ip)
+#|
+#|    def test_design_file_list_waits_for_parent_bench(self):
+#|        from argos.plan import tasks
+#|        (self.ip / "ip.f").write_text("+incdir+.\nip.sv\n")
+#|        (self.ip / "ip_spec.md").write_text("# 1 Timing\n\nIt stops after 8 cycles.\n")
+#|        self.commit(self.ip)
+#|        with contextlib.redirect_stdout(io.StringIO()) as out:
+#|            start([str(self.ip), "--to", str(self.env)])
+#|        cfg = Config(str(self.env / "argos.cfg"))
+#|        self.assertIn("NOW   3. Read the specification", out.getvalue())
+#|        self.assertEqual(cfg.words("project", "files"), ["argos.f", "sources/ip/ip.f", "tb/files.f"])
+#|        self.assertEqual(cfg.bench(), [])
+#|        self.assertNotIn("CHECK", next(line for line in Path(cfg.path).read_text().splitlines() if "tb/files.f" in line))
+#|        self.assertFalse(any("argos doctor" in t.todo for t in tasks(cfg)))
+#|        tb = self.env / "tb"
+#|        tb.mkdir()
+#|        (tb / "files.f").write_text("$ARGOS_ROOT/tb/tb.sv\n")
+#|        (tb / "tb.sv").write_text("module tb_top; m dut(); initial run_test(); endmodule\n")
+#|        self.assertEqual([Path(f).name for k, f in cfg.bench() if k == "file"], ["argos_pkg.sv", "ip.sv", "tb.sv"])
+#|        self.assertTrue(any("argos doctor" in t.todo for t in tasks(cfg)))
+#|        self.assertEqual(self.git(self.env / "sources/ip", "status", "--porcelain"), "")
 #|
 #|    def test_parent_bench_and_oracle(self):
 #|        from argos.wall import Wall

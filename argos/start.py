@@ -97,6 +97,18 @@ def copy_bench(root, got, found, text):
     return text
 
 
+def design_only(cfg):
+    """Recognize a design list without guessing what an unresolved list contains."""
+    try:
+        rtl = set(cfg.rtl_files())
+        entries = cfg.file_list(keep_env=True)
+    except Stop:
+        return False
+    files = {path for kind, path in entries if kind == "file"}
+    files.discard(os.path.join(HERE, "sv", "argos_pkg.sv"))
+    return bool(files) and files <= rtl
+
+
 def configure(root, got, block, sim=None, farm=None):
     """Writes argos.cfg from what the repositories hold."""
     places = [s.dir(root) for s in got if not library(s.dir(root))]               # UVM itself is not the block
@@ -125,6 +137,8 @@ def configure(root, got, block, sim=None, farm=None):
     found["sim"], found["farm"], found["uvm"] = sim or found["sim"], farm or found["farm"], uvm(root, got)
     text = guess.fill(open(os.path.join(HERE, "argos.cfg.example"), encoding="utf-8").read(), found)
     have = open(os.path.join(root, found["files"][0]), errors="replace").read() if found["files"] else ""
+    lists = found["files"][:]
+    check_lists = len(found["lists"]) != 1
     if have and "argos_pkg.sv" not in have:
         rtl = sorted(set(os.path.relpath(f, root) for pat in found["rtl"] for f in glob.glob(os.path.join(root, pat))))
         alone = not any(os.path.basename(f) in have or re.search(r"(^|\s)-[fF]\s", have) for f in rtl)         # the design lives elsewhere: its list too
@@ -133,14 +147,20 @@ def configure(root, got, block, sim=None, farm=None):
             f.write("// Compiled before your own list, which stays as it is.\n$ARGOS_HOME/sv/argos_pkg.sv\n")
             if alone:
                 f.write("// Your list does not name the design. The packages come first: check the order.\n" + "".join("$ARGOS_ROOT/%s\n" % x for x in rtl))
-        text = guess.setting(text, "project", "files", "argos.f\n         " + found["files"][0], "" if len(found["lists"]) == 1 and not alone else "CHECK")
-    else:
-        text = guess.setting(text, "project", "files", found["files"][0], "" if len(found["lists"]) == 1 else "CHECK") if found["files"] else text
+        lists.insert(0, "argos.f")
+        check_lists = check_lists or alone
+    comment = "CHECK" if check_lists else ""
+    if lists:
+        text = guess.setting(text, "project", "files", "\n         ".join(lists), comment)
     for s in got:
         text = guess.setting(text, "sources", s.name, s.line())
     with open(os.path.join(root, "argos.cfg"), "w", encoding="utf-8") as f:
         f.write(text)
     updated = copy_bench(root, got, found, text)
+    if lists and found["rtl"] and not found["environment"] and design_only(Config(os.path.join(root, "argos.cfg"))):
+        lists.append("tb/files.f")
+        updated = guess.setting(text, "project", "files", "\n         ".join(lists), comment)
+        say("The list contains only the design. Add the bench in tb/files.f with paths from $ARGOS_ROOT.")
     if updated != text:
         with open(os.path.join(root, "argos.cfg"), "w", encoding="utf-8") as f:
             f.write(updated)

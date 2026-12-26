@@ -34,6 +34,27 @@ class Submodule(base.Tmp):
         (self.ip / "ip.sv").write_text(base.RTL)
         self.first = self.commit(self.ip)
 
+    def test_design_file_list_waits_for_parent_bench(self):
+        from argos.plan import tasks
+        (self.ip / "ip.f").write_text("+incdir+.\nip.sv\n")
+        (self.ip / "ip_spec.md").write_text("# 1 Timing\n\nIt stops after 8 cycles.\n")
+        self.commit(self.ip)
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            start([str(self.ip), "--to", str(self.env)])
+        cfg = Config(str(self.env / "argos.cfg"))
+        self.assertIn("NOW   3. Read the specification", out.getvalue())
+        self.assertEqual(cfg.words("project", "files"), ["argos.f", "sources/ip/ip.f", "tb/files.f"])
+        self.assertEqual(cfg.bench(), [])
+        self.assertNotIn("CHECK", next(line for line in Path(cfg.path).read_text().splitlines() if "tb/files.f" in line))
+        self.assertFalse(any("argos doctor" in t.todo for t in tasks(cfg)))
+        tb = self.env / "tb"
+        tb.mkdir()
+        (tb / "files.f").write_text("$ARGOS_ROOT/tb/tb.sv\n")
+        (tb / "tb.sv").write_text("module tb_top; m dut(); initial run_test(); endmodule\n")
+        self.assertEqual([Path(f).name for k, f in cfg.bench() if k == "file"], ["argos_pkg.sv", "ip.sv", "tb.sv"])
+        self.assertTrue(any("argos doctor" in t.todo for t in tasks(cfg)))
+        self.assertEqual(self.git(self.env / "sources/ip", "status", "--porcelain"), "")
+
     def test_parent_bench_and_oracle(self):
         from argos.wall import Wall
         tb = self.ip / "tb"
