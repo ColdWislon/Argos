@@ -1,0 +1,334 @@
+{
+  "events": {
+    "reset": {
+      "says": "rst_n asserted low, including an assertion between clock edges (2.1)"
+    },
+    "release_reset": {
+      "says": "rst_n released (2.1)"
+    },
+    "pause_on": {
+      "says": "pause rises at a sample (2.3, 4.2)"
+    },
+    "pause_off": {
+      "says": "pause falls at a sample (2.3, 4.2)"
+    },
+    "kick_hw": {
+      "says": "kick_hw sampled high, including every consecutive high cycle regardless of HWKEN (2.3)"
+    },
+    "setup": {
+      "says": "APB setup with psel high and penable low (2.2)"
+    },
+    "apb_error": {
+      "says": "pslverr high on APB completion (2.2, 4.8)"
+    },
+    "unmapped": {
+      "says": "APB completion at an unlisted address (2.2)"
+    },
+    "unmapped_write": {
+      "says": "Unlisted address completion is a write",
+      "of": "unmapped"
+    },
+    "read_ctrl": {
+      "says": "APB read of CTRL completes (2.2, 3, 4.1)"
+    },
+    "read_timeout": {
+      "says": "APB read of TIMEOUT completes (2.2, 3, 4.1)"
+    },
+    "read_window": {
+      "says": "APB read of WINDOW completes (2.2, 3, 4.1)"
+    },
+    "read_warn": {
+      "says": "APB read of WARN completes (2.2, 3, 4.1)"
+    },
+    "read_count": {
+      "says": "APB read of COUNT completes (2.2, 3, 4.1)"
+    },
+    "read_kick": {
+      "says": "APB read of KICK completes (2.2, 3, 4.1)"
+    },
+    "read_stat": {
+      "says": "APB read of STAT completes (2.2, 3, 4.1)"
+    },
+    "read_irq_en": {
+      "says": "APB read of IRQ_EN completes (2.2, 3, 4.1)"
+    },
+    "read_lock": {
+      "says": "APB read of LOCK completes (2.2, 3, 4.1)"
+    },
+    "read_bites": {
+      "says": "APB read of BITES completes (2.2, 3, 4.1)"
+    },
+    "write_count": {
+      "says": "APB write to read-only COUNT completes (2.2, 3)"
+    },
+    "write_bites": {
+      "says": "APB write to read-only BITES completes (2.2, 3)"
+    },
+    "write_ctrl": {
+      "says": "APB write to CTRL completes, including masked or locked attempts (2.2, 3, 4.8)"
+    },
+    "write_timeout": {
+      "says": "APB write to TIMEOUT completes, including masked or locked attempts (2.2, 3, 4.8)"
+    },
+    "write_window": {
+      "says": "APB write to WINDOW completes, including masked or locked attempts (2.2, 3, 4.8)"
+    },
+    "write_warn": {
+      "says": "APB write to WARN completes, including masked or locked attempts (2.2, 3, 4.8)"
+    },
+    "enable": {
+      "says": "Completed unlocked CTRL write with pstrb[0] set changes EN from zero to one (3, 4.2, 4.3)"
+    },
+    "disable": {
+      "says": "Completed unlocked CTRL write with pstrb[0] set changes EN from one to zero (3, 4.2, 4.3)"
+    },
+    "change_presc": {
+      "says": "Completed unlocked CTRL write with pstrb[0] set changes PRESC (3, 4.2, 4.3)"
+    },
+    "change_winen": {
+      "says": "Completed unlocked CTRL write with pstrb[0] set changes WINEN (3, 4.2, 4.3)"
+    },
+    "change_hwken": {
+      "says": "Completed unlocked CTRL write with pstrb[0] set changes HWKEN (3, 4.2, 4.3)"
+    },
+    "timeout_zero": {
+      "says": "Unlocked write strobes at least one of bytes 0 and 1 and sets TIMEOUT to zero after byte merge (2.2, 4.1)"
+    },
+    "timeout_warn": {
+      "says": "Unlocked write strobes at least one of bytes 0 and 1 and sets TIMEOUT equal to nonzero WARN after byte merge (2.2, 4.1)"
+    },
+    "window_at_count": {
+      "says": "Unlocked write strobes at least one of bytes 0 and 1 and sets WINDOW equal to pre-cycle COUNT after byte merge (2.2, 4.1)"
+    },
+    "window_below": {
+      "says": "Unlocked write strobes at least one of bytes 0 and 1 and sets WINDOW one below positive pre-cycle COUNT after byte merge (2.2, 4.1)"
+    },
+    "warn_off": {
+      "says": "Unlocked write strobes at least one of bytes 0 and 1 and sets WARN to zero after byte merge (2.2, 4.1)"
+    },
+    "warn_next": {
+      "says": "Unlocked write strobes at least one of bytes 0 and 1 and sets WARN to one below pre-cycle COUNT, for COUNT greater than one after byte merge (2.2, 4.1)"
+    },
+    "key_first": {
+      "says": "Completed KICK write with pstrb[1:0]=3 and low word 0x5A5A, even if disabled (4.4)"
+    },
+    "key_second": {
+      "says": "Completed KICK write with pstrb[1:0]=3 and low word 0xA5A5, even if disabled (4.4)"
+    },
+    "key_other": {
+      "says": "Completed KICK write with pstrb[1:0]=3 and neither legal key, even if disabled (4.4)"
+    },
+    "key_masked": {
+      "says": "Completed KICK write with either low strobe missing (4.4)"
+    },
+    "write_stat": {
+      "says": "APB write to STAT completes, including zero and masked writes (2.2, 4.7)"
+    },
+    "clear_warn": {
+      "says": "Completed STAT write with pstrb[0] and data bit 0 set requests clearing WARN (3, 4.7)"
+    },
+    "clear_early": {
+      "says": "Completed STAT write with pstrb[0] and data bit 1 set requests clearing EARLY (3, 4.7)"
+    },
+    "clear_badkey": {
+      "says": "Completed STAT write with pstrb[0] and data bit 2 set requests clearing BADKEY (3, 4.7)"
+    },
+    "clear_expired": {
+      "says": "Completed STAT write with pstrb[0] and data bit 3 set requests clearing EXPIRED (3, 4.7)"
+    },
+    "write_irq_en": {
+      "says": "APB write to IRQ_EN completes (2.3, 3)"
+    },
+    "lock_set": {
+      "says": "Completed LOCK write with strobed bit 0 equal to one (3, 4.8)"
+    },
+    "lock_zero": {
+      "says": "Completed LOCK write with strobed bit 0 equal to zero (4.8)"
+    },
+    "lock_masked": {
+      "says": "Completed LOCK write without pstrb[0] (2.2)"
+    },
+    "tick": {
+      "says": "Prescaler tick due from entering phase, EN, PRESC and sampled pause, before service arbitration (4.1, 4.2)"
+    },
+    "zero_tick": {
+      "says": "Tick due at pre-cycle COUNT zero, including if service intervenes (4.5)"
+    },
+    "reach_zero": {
+      "says": "Tick decrements COUNT from one to zero without a reload (4.5)"
+    },
+    "key_timeout": {
+      "says": "First cycle beyond the 16-cycle validity of a still pending first key (4.4)"
+    },
+    "kick_sw": {
+      "says": "Enabled second key completes a valid pair, even if outside the window (4.4)"
+    },
+    "kick_accept": {
+      "says": "One or both sources produce an accepted kick (4.3)"
+    },
+    "both_accepted": {
+      "says": "Both sources request and the kick is accepted",
+      "of": "kick_accept"
+    },
+    "expiry_prevented": {
+      "says": "Service accepted on a tick due at COUNT zero",
+      "of": "kick_accept"
+    },
+    "early": {
+      "says": "Too early request raises the EARLY event, even if sticky status already high (4.3)"
+    },
+    "badkey": {
+      "says": "Enabled malformed key or second key without valid first raises BADKEY (4.4)"
+    },
+    "expiry": {
+      "says": "Tick at zero without accepted service raises EXPIRED, including while rst_req high (4.5)"
+    },
+    "warning": {
+      "says": "Decrement to nonzero WARN raises WARN (4.6)"
+    },
+    "reload": {
+      "says": "COUNT loaded from TIMEOUT on enable, accepted kick or expiry (4.2–4.6)"
+    },
+    "reload_warn": {
+      "says": "Reload value equals nonzero WARN",
+      "of": "reload"
+    },
+    "irq_rise": {
+      "says": "Registered irq rises at the pins (2.3)"
+    },
+    "irq_fall": {
+      "says": "Registered irq falls at the pins (2.3)"
+    },
+    "request_rise": {
+      "says": "rst_req rises at the pins (2.3, 4.5)"
+    },
+    "request_fall": {
+      "says": "rst_req falls at the pins without presuming a duration (2.3, 4.5)"
+    }
+  },
+  "states": {
+    "en": [
+      "off",
+      "on"
+    ],
+    "winen": [
+      "off",
+      "on"
+    ],
+    "hwken": [
+      "off",
+      "on"
+    ],
+    "locked": [
+      "no",
+      "yes"
+    ],
+    "pause": [
+      "low",
+      "high"
+    ],
+    "presc": [
+      "div1",
+      "div2",
+      "div4",
+      "div8"
+    ],
+    "phase": [
+      "first_and_last",
+      "first",
+      "middle",
+      "last"
+    ],
+    "count": [
+      "zero",
+      "one",
+      "interior",
+      "max"
+    ],
+    "timeout": [
+      "zero",
+      "one",
+      "interior",
+      "max"
+    ],
+    "count_vs_window": [
+      "below",
+      "equal",
+      "one_above",
+      "higher"
+    ],
+    "count_vs_warn": [
+      "disabled",
+      "below",
+      "equal",
+      "one_above",
+      "higher"
+    ],
+    "key_age": [
+      "idle",
+      "age_1_to_14",
+      "age_15",
+      "age_16",
+      "just_timed_out"
+    ],
+    "bites": [
+      "zero",
+      "one_to_13",
+      "fourteen",
+      "saturated"
+    ],
+    "request_pin": [
+      "low",
+      "high"
+    ],
+    "cycles_since_expiry": [
+      "none",
+      "one_to_three",
+      "four",
+      "five_to_seven",
+      "eight",
+      "nine_or_more"
+    ],
+    "irq_pin": [
+      "low",
+      "high"
+    ],
+    "stat_and_irq_en": [
+      "zero",
+      "one_bit",
+      "multiple_bits"
+    ],
+    "pstrb_low_pair": [
+      "no_write",
+      "neither",
+      "low_only",
+      "high_only",
+      "both"
+    ],
+    "stat_warn": [
+      "clear_masked",
+      "clear_enabled",
+      "set_masked",
+      "set_enabled"
+    ],
+    "stat_early": [
+      "clear_masked",
+      "clear_enabled",
+      "set_masked",
+      "set_enabled"
+    ],
+    "stat_badkey": [
+      "clear_masked",
+      "clear_enabled",
+      "set_masked",
+      "set_enabled"
+    ],
+    "stat_expired": [
+      "clear_masked",
+      "clear_enabled",
+      "set_masked",
+      "set_enabled"
+    ]
+  },
+  "ports": {}
+}

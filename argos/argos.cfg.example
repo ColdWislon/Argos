@@ -1,0 +1,97 @@
+# Argos configuration. Copy to <ip>/verif/argos.cfg. Relative paths start from the directory of this file.
+# ${VAR} takes a value from the environment, ${VAR:-default} has a default. A comment on a line starts with " ;".
+# The lines marked CHECK depend on your site. 'python3 -m argos doctor' tries every one of them.
+
+[project]
+name   = my_ip
+top    = my_ip_top                      ; the module under test
+# tb_top = tb_top                       ; set for multiple tops or custom builds without -top or --top-module
+clock  = clk                            ; its clock port, used to sample its pins
+# RTL in which faults are injected and bugs are hunted. Leave out memories, pads, analog models and vendor libraries.
+rtl    = ../design/rtl/*.sv
+         ../design/rtl/**/*.sv
+# The complete file list, design first, then the test bench. -f and -F lists are followed.
+# It must contain argos_pkg.sv:  $ARGOS_HOME/sv/argos_pkg.sv
+files  = tb/files.f
+defines =
+# The specification: .docx, .pdf, .md
+spec   = ../spec/*.docx
+# Generated data. It can be purged at any time.
+work   = ${WORK}/argos/my_ip             ; CHECK
+# The memory of the project. Keep it in Git.
+ledger = argos_data
+
+[sources]
+# Git checkouts are pinned in sources/. Use 'argos sources init' after cloning and 'argos sources update' for new deliveries.
+# ip   = git https://server/ip/uart.git main
+# spec = svn svn://server/docs/uart/trunk 1234
+[valid]
+# When the protocol gives a meaning to an output. Outside these cycles its value is free and is not looked at.
+# Every line is a claim: quote the protocol. Example for APB:
+# prdata  = psel && penable && pready && !pwrite
+# pslverr = psel && penable && pready
+# pready  = psel && penable
+
+[observe]
+# Directions are relative to the DUT. List each signal of an interface to sample.
+# bus.valid = input
+# bus.ready = output
+# bus.data[0] = output
+
+[tests]
+# test class = number of seeds in a regression
+my_ip_cross_test   = 40
+my_ip_traffic_test = 20
+my_ip_long_test    = 5
+
+[farm]
+mode       = lsf                         ; lsf or local
+bsub       = -q normal -W 4:00 -R "rusage[mem=4000]"    ; CHECK queue, memory, licence resource, project
+max_jobs   = 50                          ; simulations at the same time. Keep it below your share of licences
+max_builds = 3
+max_array  = 1000                        ; MAX_JOB_ARRAY_SIZE of your cluster
+chunk_s    = 120                         ; short simulations are packed until an array element lasts this long
+retries    = 2                           ; for jobs killed or lost by the farm
+grace_s    = 60                          ; time given to the shared disk to show a finished job
+poll_s     = 10
+
+[sim]
+# {files} {build} {dir} {log} {seed} {args} are filled in by Argos. Keep {args} as it is.
+build = xrun -64bit -elaborate -uvm -uvmhome CDNS-1.2 -timescale 1ns/1ps -access +r
+        -xmlibdirname {build}/xcelium.d -l {build}/build.log {files} -top tb_top                   ; CHECK
+run   = xrun -64bit -R -xmlibdirname {build}/xcelium.d -svseed {seed} -l {log} {args}              ; CHECK
+evidence        = yes                    ; a run without evidence from argos_pkg is not a pass
+timeout_s       = 3600                   ; for one simulation
+build_timeout_s = 7200
+
+[crossings]
+triples  = no                            ; yes to require all simultaneous triples of base events
+test     = my_ip_cross_test              ; the test that runs the crossing engine
+runs     = 20                            ; simulations per round
+rounds   = 6
+min_hits = 10                            ; a crossing seen fewer times than this is not verified
+min_runs = 3                             ; and in at least this many different runs
+
+# Optional project checker. The run command must produce {dir}/monitor.json.
+# [monitor]
+# name = Transaction checks
+# sources = tb/checker.py
+# require = normal boundary recovery
+
+[coverage]
+# Optional integer percentages. An absent configured metric keeps the report incomplete.
+# branch = 90
+# covergroup = 95
+
+[faults]
+sample = 400                             ; faults in the training set. 400 gives the detection rate within 3 points or so
+; The faults are measured with the runs of the last regression: first a few of each test, then all the others.
+seeds  = 6                               ; runs of each test for the first look
+runs   = 200                             ; at most this many runs in all
+tries  = 12                              ; simulations per fault and per look before giving up
+
+[wall]
+environment = tb                         ; closed to the saboteur
+checks      = tb/my_ip_env.svh           ; only the oracle may change these files
+# files where a force, a report catcher or a reference into the design is accepted
+allowed     =

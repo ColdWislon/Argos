@@ -1,0 +1,6 @@
+[submodule "sources/Argos"]
+	path = sources/Argos
+	url = https://github.com/ColdWislon/Argos.git
+[submodule "sources/uvm-verilator"]
+	path = sources/uvm-verilator
+	url = https://github.com/chipsalliance/uvm-verilator

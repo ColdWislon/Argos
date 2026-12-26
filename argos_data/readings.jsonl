@@ -1,0 +1,1 @@
+{"date": "2026-12-26", "hash": "A cycle is a period of clk.", "unit": "wwdt_spec:1/6", "what": "aside", "why": "Defines the time unit for all cycle counts. The rising edge and individual delays are checked in their respective clauses."}
