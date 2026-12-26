@@ -28,8 +28,8 @@ FAILURES = [
 FIRST_ERROR = "+ARGOS_FIRST_ERROR"
 INFRA = re.compile(r"licen[cs]e.*(?:denied|expired|unavailable|not available|failed|checkout)|no (?:valid )?licen[cs]e|\*F,(?:NOLICN|LICERR)|"
                    r"No space left on device|Stale file handle|Cannot allocate memory|"
-                   r"\*F,INTERR|internal (?:compiler |simulator )?error|segmentation fault|"
-                   r"TERM_(?:MEMLIMIT|RUNLIMIT|OWNER)|job (?:lost|evicted)|host (?:lost|unavailable)", re.I)
+                   r"\*F,INTERR|internal (?:compiler|simulator) error|segmentation fault|TERM_(?:MEMLIMIT|RUNLIMIT|OWNER)|"
+                   r"(?P<generic>internal error|job (?:lost|evicted)|host (?:lost|unavailable))", re.I)
 SETUP = re.compile(r"^(?:NOCOMP|CONFIG|SETUP|INVTST|BDTYP|NO_DPI|NOVIF|VIF|UVM/CONFIG_DB)(?:/|$)", re.I)
 
 
@@ -135,9 +135,11 @@ def pin_signature(text):
     return None
 
 
-def infrastructure_problem(text):
-    """Ignore diagnostic words in bench messages, but keep looking for a separate outage."""
+def infrastructure_problem(text, complete=False):
+    """A completed run can mention outages in multiline messages or plain bench output."""
     for match in INFRA.finditer(text):
+        if complete and match.group("generic"):
+            continue  # Still check the rest of the log for explicit outage diagnostics.
         start = text.rfind("\n", 0, match.start()) + 1
         if UVM_MESSAGE.match(text, start) or any(p.match(text, start) for p in ASSERTIONS):
             continue
@@ -170,7 +172,9 @@ def verdict(d, code, need_evidence=True, bench=None):
             name = "|".join(key[:2])
             count, bad = r.checks.get(name, (0, 0))
             r.checks[name] = (count + int(key[2]), bad + int(key[3]))
-    problem = infrastructure_problem(text)
+    summary = re.findall(r"^(UVM_FATAL|UVM_ERROR)[ \t]*:[ \t]*(\d+)[ \t]*$", text, re.M)
+    has_summary = {name for name, _ in summary} == {"UVM_ERROR", "UVM_FATAL"}
+    problem = infrastructure_problem(text, complete=code == 0 and has_summary and r.pins is not None)
     if problem:
         r.why = "tool or farm problem: " + problem
         return r
@@ -209,13 +213,13 @@ def verdict(d, code, need_evidence=True, bench=None):
             r.check_failed = True
             r.sig = signature(r.id, r.msg)
             return r
-    summary = re.search(r"^(UVM_FATAL|UVM_ERROR)\s*:\s*(0*[1-9]\d*)\s*$", text, re.M)
-    if summary:
-        r.status, r.id = "fail", summary.group(1)
-        r.msg = "UVM summary reports %s %s" % (summary.group(2), r.id)
-        r.sig = signature(r.id, r.msg)
-        return r
-    if not re.search(r"^UVM_FATAL *: *0\s*$", text, re.M) or not re.search(r"^UVM_ERROR *: *0\s*$", text, re.M):
+    for name, count in summary:
+        if count.lstrip("0"):
+            r.status, r.id = "fail", name
+            r.msg = "UVM summary reports %s %s" % (count, name)
+            r.sig = name
+            return r
+    if not has_summary:
         r.why = "no UVM summary: the test did not reach its end"
         return r
     if need_evidence and ev is None:

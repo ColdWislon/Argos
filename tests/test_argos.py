@@ -220,12 +220,35 @@ class Verdicts(Tmp):
                 if status == "fail":
                     self.assertEqual(r.fault_verdict(), "detected")
 
+    def test_completed_run_can_describe_outages_in_bench_output(self):
+        cases = [
+            ("UVM_INFO a.sv(3) @ 5: env.drv [DMA] checking state\n  state: job lost", "pass", None),
+            ("UVM_ERROR a.sv(3) @ 100: env.sb [CHK] [REQ-001] mismatch\n  expected internal error", "fail", "CHK"),
+            ("bench: internal error injected", "pass", None),
+            ("%Error: a.sv:3: Assertion failed in tb.check: mismatch\n  host lost", "fail", "tb.check"),
+        ]
+        for message, status, ident in cases:
+            with self.subTest(message=message):
+                r = self.run_with(message + "\n" + self.GOOD + "ARGOS_PINS 00ff\n")
+                self.assertEqual((r.status, r.id), (status, ident))
+
+    def test_generic_outage_needs_all_completion_markers_to_be_ignored(self):
+        pins = "ARGOS_PINS 00ff\n"
+        for code, suffix in [(1, self.GOOD + pins), (0, self.GOOD), (0, "UVM_ERROR : 0\n" + pins),
+                             (0, "UVM_FATAL : 0\n" + pins), (0, self.GOOD + "ARGOS_PINS xx\n")]:
+            with self.subTest(code=code, suffix=suffix):
+                r = self.run_with("job lost\n" + suffix, code)
+                self.assertEqual((r.status, r.why), ("none", "tool or farm problem: job lost"))
+
     def test_independent_outage_overrides_bench_failure(self):
         log = "UVM_ERROR a.sv(3) @ 100: env.sb [CHK_JOB] [REQ-013] job lost after flush\n"
         cases = [
             ("xmsim: *F,NOLICN: license checkout failed", "*F,NOLICN"),
             ("No space left on device", "No space left on device"),
+            ("Cannot allocate memory", "Cannot allocate memory"),
+            ("Stale file handle", "Stale file handle"),
             ("LSF: TERM_MEMLIMIT", "TERM_MEMLIMIT"),
+            ("  state: job lost\nLSF: TERM_RUNLIMIT", "TERM_RUNLIMIT"),
             ("Segmentation fault", "Segmentation fault"),
             ("xmsim: *F,INTERR: INTERNAL ERROR", "*F,INTERR"),
         ]
