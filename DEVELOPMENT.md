@@ -27,6 +27,23 @@ The scripts use the standard library of Python 3.6 or later, and nothing else. K
 | `argos_install.py` | `dev/installer_head.py`, then `README.md`, `argos/`, `demo/` and `tests/`, as plain text |
 | `docs/demo_report.html` | the command `report` on the demo, copied by hand |
 
+## Request a Claude review
+
+Open [Actions → Request Claude review](https://github.com/ColdWislon/Argos/actions/workflows/claude-review.yml) and select **Run workflow** on `main`.
+
+1. Choose a commit in **Head**. Leave it blank for the current tip. **Base** defaults to its first parent. To review both simulation verdict fixes, use head `bff2bba` and base `58bac84`.
+2. Leave **Send** unchecked for a free preview. Open the run's **Summary** and copy the request into Claude. This mode needs no API key.
+3. For a direct review, add an `ANTHROPIC_API_KEY` [Actions secret](https://github.com/ColdWislon/Argos/settings/secrets/actions) once. Optionally set the Actions variable `CLAUDE_REVIEW_MODEL` (default `claude-sonnet-4-6`). Check **Send** to submit the source diff and context to Anthropic using API credits. Read the review in **Summary**.
+
+Anyone who can see the run can read the summary. Only use this for changes safe to share. The workflow runs manually with read-only repository access. It never executes the reviewed revision, posts a decision or approves a change. Claude sees a text diff with 20 context lines and no generated installer or HTML reports. Choose a smaller range if the request exceeds 120 KB.
+
+To prepare the same request locally or test the integration offline, run
+
+```
+python3 dev/claude_review.py --base 58bac84 --head bff2bba > /tmp/argos-review.txt
+python3 dev/test_claude_review.py
+```
+
 ## Run the demo
 
 It needs Verilator (tried with 5.054 only) and its UVM (tried with commit `5d72b661`):
