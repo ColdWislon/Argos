@@ -11,15 +11,19 @@ from .pins import expand_ports
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 
-# First match wins. Group 'id' names the checker, 'msg' says what happened.
-FAILURES = [re.compile(p, re.M) for p in (
-    r"^(?P<uvm>UVM_(?:ERROR|FATAL))(?![ \t]*:)[ \t]+(?:(?:.*?[ \t]+)?\[(?P<id>[^\]\n]+)\][ \t]+)?(?P<msg>\S.*)$",
-    r"^\S*xmsim: \*E,ASRTST \((?P<where>[^)]*)\): (?:\(time [^)]*\) )?Assertion (?P<id>\S+) (?P<msg>.*)$",
+UVM_MESSAGE = re.compile(r"^[ \t]*(?:#[ \t]*)?UVM_(?:INFO|WARNING|ERROR|FATAL)\b", re.M)
+ASSERTIONS = [re.compile(p, re.M) for p in (
+    r"^\S*xmsim: \*E,ASRTST \((?P<where>[^)\n]*)\): (?:\(time [^)\n]*\) )?Assertion (?P<id>\S+) (?P<msg>.*)$",
     r"^(?:\[\d+\] )?%Error: (?P<where>\S+): Assertion failed in (?P<id>\S+?):? (?P<msg>.*)$",
-    r"^(?:\S*xm\w+): \*(?P<id>[EF],\w+) ?(?P<msg>.*)$",
-    r"^(?:\[\d+\] )?%Error(?:-(?P<id>\w+))?: (?P<msg>.*)$",
-    r"^(?P<id>Segmentation fault|Killed|Aborted)(?P<msg>.*)$",
 )]
+# First match wins. Group 'id' names the checker, 'msg' says what happened.
+FAILURES = [
+    re.compile(r"^(?P<uvm>UVM_(?:ERROR|FATAL))(?![ \t]*:)[ \t]+(?:(?:.*?[ \t]+)?\[(?P<id>[^\]\n]+)\][ \t]+)?(?P<msg>\S.*)$", re.M),
+    *ASSERTIONS,
+    re.compile(r"^(?:\S*xm\w+): \*(?P<id>[EF],\w+) ?(?P<msg>.*)$", re.M),
+    re.compile(r"^(?:\[\d+\] )?%Error(?:-(?P<id>\w+))?: (?P<msg>.*)$", re.M),
+    re.compile(r"^(?P<id>Killed|Aborted)(?P<msg>.*)$", re.M),
+]
 # A run with an injected fault stops at its first error: that error is its result. Read by argos::tick().
 FIRST_ERROR = "+ARGOS_FIRST_ERROR"
 INFRA = re.compile(r"licen[cs]e.*(?:denied|expired|unavailable|not available|failed|checkout)|no (?:valid )?licen[cs]e|\*F,(?:NOLICN|LICERR)|"
@@ -131,6 +135,15 @@ def pin_signature(text):
     return None
 
 
+def infrastructure_problem(text):
+    """Ignore diagnostic words in bench messages, but keep looking for a separate outage."""
+    for match in INFRA.finditer(text):
+        start = text.rfind("\n", 0, match.start()) + 1
+        if UVM_MESSAGE.match(text, start) or any(p.match(text, start) for p in ASSERTIONS):
+            continue
+        return match.group(0)
+
+
 def verdict(d, code, need_evidence=True, bench=None):
     r = Run(d)
     log = os.path.join(d, "run.log")
@@ -157,6 +170,13 @@ def verdict(d, code, need_evidence=True, bench=None):
             name = "|".join(key[:2])
             count, bad = r.checks.get(name, (0, 0))
             r.checks[name] = (count + int(key[2]), bad + int(key[3]))
+    problem = infrastructure_problem(text)
+    if problem:
+        r.why = "tool or farm problem: " + problem
+        return r
+    if code in (137, 139, -9, -11):
+        r.why = "simulator killed or crashed"
+        return r
     first = None
     for p in FAILURES:
         for m in p.finditer(text):
@@ -168,21 +188,14 @@ def verdict(d, code, need_evidence=True, bench=None):
                 check = bool(g.get("where") or (g.get("uvm") and re.match(r"\[REQ-[\w.\-/]+\]", msg)))
                 first = (m.start(), g.get("id") or g.get("uvm") or "ERROR", msg, check, g.get("uvm"))
             break
-    infra = INFRA.search(text)
-    if infra and not (first and first[1] in ("Segmentation fault", "F,INTERR")):
-        r.why = "tool or farm problem: " + infra.group(0)
-        return r
-    if first and first[4] and code in (137, 139, -9, -11):
-        r.why = "simulator killed or crashed"
-        return r
     if first:
         r.status, r.id, r.msg, r.check_failed = "fail", first[1], first[2], first[3]
         if first[4] and not SETUP.match(r.id) and not r.msg.startswith("[SETUP]"):
             r.uvm_failure = first[4]
         r.sig = signature(r.id, r.msg)
         return r
-    if code in (124, 137):
-        r.timeout = code == 124
+    if code == 124:
+        r.timeout = True
         r.status, r.id, r.msg, r.sig = "hang", "HANG", "stopped after the time limit", "HANG"
         return r
     if code != 0:

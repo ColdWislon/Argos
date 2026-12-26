@@ -8601,15 +8601,19 @@ if __name__ == "__main__":
 #|
 #|HERE = os.path.dirname(os.path.abspath(__file__))
 #|
-#|# First match wins. Group 'id' names the checker, 'msg' says what happened.
-#|FAILURES = [re.compile(p, re.M) for p in (
-#|    r"^(?P<uvm>UVM_(?:ERROR|FATAL))(?![ \t]*:)[ \t]+(?:(?:.*?[ \t]+)?\[(?P<id>[^\]\n]+)\][ \t]+)?(?P<msg>\S.*)$",
-#|    r"^\S*xmsim: \*E,ASRTST \((?P<where>[^)]*)\): (?:\(time [^)]*\) )?Assertion (?P<id>\S+) (?P<msg>.*)$",
+#|UVM_MESSAGE = re.compile(r"^[ \t]*(?:#[ \t]*)?UVM_(?:INFO|WARNING|ERROR|FATAL)\b", re.M)
+#|ASSERTIONS = [re.compile(p, re.M) for p in (
+#|    r"^\S*xmsim: \*E,ASRTST \((?P<where>[^)\n]*)\): (?:\(time [^)\n]*\) )?Assertion (?P<id>\S+) (?P<msg>.*)$",
 #|    r"^(?:\[\d+\] )?%Error: (?P<where>\S+): Assertion failed in (?P<id>\S+?):? (?P<msg>.*)$",
-#|    r"^(?:\S*xm\w+): \*(?P<id>[EF],\w+) ?(?P<msg>.*)$",
-#|    r"^(?:\[\d+\] )?%Error(?:-(?P<id>\w+))?: (?P<msg>.*)$",
-#|    r"^(?P<id>Segmentation fault|Killed|Aborted)(?P<msg>.*)$",
 #|)]
+#|# First match wins. Group 'id' names the checker, 'msg' says what happened.
+#|FAILURES = [
+#|    re.compile(r"^(?P<uvm>UVM_(?:ERROR|FATAL))(?![ \t]*:)[ \t]+(?:(?:.*?[ \t]+)?\[(?P<id>[^\]\n]+)\][ \t]+)?(?P<msg>\S.*)$", re.M),
+#|    *ASSERTIONS,
+#|    re.compile(r"^(?:\S*xm\w+): \*(?P<id>[EF],\w+) ?(?P<msg>.*)$", re.M),
+#|    re.compile(r"^(?:\[\d+\] )?%Error(?:-(?P<id>\w+))?: (?P<msg>.*)$", re.M),
+#|    re.compile(r"^(?P<id>Killed|Aborted)(?P<msg>.*)$", re.M),
+#|]
 #|# A run with an injected fault stops at its first error: that error is its result. Read by argos::tick().
 #|FIRST_ERROR = "+ARGOS_FIRST_ERROR"
 #|INFRA = re.compile(r"licen[cs]e.*(?:denied|expired|unavailable|not available|failed|checkout)|no (?:valid )?licen[cs]e|\*F,(?:NOLICN|LICERR)|"
@@ -8721,6 +8725,15 @@ if __name__ == "__main__":
 #|    return None
 #|
 #|
+#|def infrastructure_problem(text):
+#|    """Ignore diagnostic words in bench messages, but keep looking for a separate outage."""
+#|    for match in INFRA.finditer(text):
+#|        start = text.rfind("\n", 0, match.start()) + 1
+#|        if UVM_MESSAGE.match(text, start) or any(p.match(text, start) for p in ASSERTIONS):
+#|            continue
+#|        return match.group(0)
+#|
+#|
 #|def verdict(d, code, need_evidence=True, bench=None):
 #|    r = Run(d)
 #|    log = os.path.join(d, "run.log")
@@ -8747,6 +8760,13 @@ if __name__ == "__main__":
 #|            name = "|".join(key[:2])
 #|            count, bad = r.checks.get(name, (0, 0))
 #|            r.checks[name] = (count + int(key[2]), bad + int(key[3]))
+#|    problem = infrastructure_problem(text)
+#|    if problem:
+#|        r.why = "tool or farm problem: " + problem
+#|        return r
+#|    if code in (137, 139, -9, -11):
+#|        r.why = "simulator killed or crashed"
+#|        return r
 #|    first = None
 #|    for p in FAILURES:
 #|        for m in p.finditer(text):
@@ -8758,21 +8778,14 @@ if __name__ == "__main__":
 #|                check = bool(g.get("where") or (g.get("uvm") and re.match(r"\[REQ-[\w.\-/]+\]", msg)))
 #|                first = (m.start(), g.get("id") or g.get("uvm") or "ERROR", msg, check, g.get("uvm"))
 #|            break
-#|    infra = INFRA.search(text)
-#|    if infra and not (first and first[1] in ("Segmentation fault", "F,INTERR")):
-#|        r.why = "tool or farm problem: " + infra.group(0)
-#|        return r
-#|    if first and first[4] and code in (137, 139, -9, -11):
-#|        r.why = "simulator killed or crashed"
-#|        return r
 #|    if first:
 #|        r.status, r.id, r.msg, r.check_failed = "fail", first[1], first[2], first[3]
 #|        if first[4] and not SETUP.match(r.id) and not r.msg.startswith("[SETUP]"):
 #|            r.uvm_failure = first[4]
 #|        r.sig = signature(r.id, r.msg)
 #|        return r
-#|    if code in (124, 137):
-#|        r.timeout = code == 124
+#|    if code == 124:
+#|        r.timeout = True
 #|        r.status, r.id, r.msg, r.sig = "hang", "HANG", "stopped after the time limit", "HANG"
 #|        return r
 #|    if code != 0:
@@ -18041,7 +18054,7 @@ if __name__ == "__main__":
 #|        cases = [
 #|            ("UVM_ERROR ./tb/env.svh(12) @ 1200: uvm_test_top.env.scbd [CHK_DATA] [REQ-004] got 12, expected 13\n" + self.GOOD, "fail", "CHK_DATA"),
 #|            ("xmsim: *E,ASRTST (./top.sv,14): (time 25 NS) Assertion tb.dut.a_one has failed\n" + self.GOOD, "fail", "tb.dut.a_one"),
-#|            ("xmsim: *F,INTERR: INTERNAL ERROR\n", "fail", "F,INTERR"),
+#|            ("xmsim: *F,INTERR: INTERNAL ERROR\n", "none", None),
 #|            ("UVM_FATAL @ 0: reporter [NOCOMP] No components instantiated.\n", "fail", "NOCOMP"),
 #|        ]
 #|        for log, status, ident in cases:
@@ -18049,6 +18062,44 @@ if __name__ == "__main__":
 #|            self.assertEqual((r.status, r.id), (status, ident), log)
 #|        self.assertEqual(self.run_with("started\n", 124).status, "hang")
 #|        self.assertEqual(self.run_with("xmsim: *F,NOLICN: license checkout failed\n", 1).status, "none")
+#|
+#|    def test_bench_messages_are_not_infrastructure_diagnostics(self):
+#|        cases = [
+#|            ("UVM_ERROR a.sv(3) @ 100: env.sb [CHK_ERR] [REQ-012] internal error flag not raised", "fail", "CHK_ERR"),
+#|            ("UVM_ERROR a.sv(3) @ 100: env.sb [CHK_JOB] [REQ-013] job lost after flush", "fail", "CHK_JOB"),
+#|            ("UVM_INFO a.sv(3) @ 5: env.drv [DMA] checking job lost interrupt", "pass", None),
+#|            ("UVM_WARNING @ 1: env.drv [WARN] host lost, job evicted", "pass", None),
+#|            ("UVM_INFO @ 5: env.drv [DMA] checking *F,NOLICN: license checkout failed", "pass", None),
+#|            ("UVM_FATAL @ 2: env.sb [CHK_HOST] [REQ-014] host lost", "fail", "CHK_HOST"),
+#|            ("xmsim: *E,ASRTST (a.sv,3): (time 1 NS) Assertion tb.check failed: job lost", "fail", "tb.check"),
+#|            ("[100] %Error: a.sv:3: Assertion failed in tb.check: internal error", "fail", "tb.check"),
+#|        ]
+#|        for message, status, ident in cases:
+#|            with self.subTest(message=message):
+#|                r = self.run_with(message + "\n" + self.GOOD + "ARGOS_PINS 00ff\n")
+#|                self.assertEqual((r.status, r.id, r.pins), (status, ident, "00ff"))
+#|                if status == "fail":
+#|                    self.assertEqual(r.fault_verdict(), "detected")
+#|
+#|    def test_independent_outage_overrides_bench_failure(self):
+#|        log = "UVM_ERROR a.sv(3) @ 100: env.sb [CHK_JOB] [REQ-013] job lost after flush\n"
+#|        cases = [
+#|            ("xmsim: *F,NOLICN: license checkout failed", "*F,NOLICN"),
+#|            ("No space left on device", "No space left on device"),
+#|            ("LSF: TERM_MEMLIMIT", "TERM_MEMLIMIT"),
+#|            ("Segmentation fault", "Segmentation fault"),
+#|            ("xmsim: *F,INTERR: INTERNAL ERROR", "*F,INTERR"),
+#|        ]
+#|        for problem, cause in cases:
+#|            with self.subTest(problem=problem):
+#|                r = self.run_with(log + problem + "\n" + self.GOOD + "ARGOS_PINS 00ff\n")
+#|                self.assertEqual(r.status, "none")
+#|                self.assertEqual(r.why, "tool or farm problem: " + cause)
+#|                self.assertEqual(r.fault_verdict(True), "noresult")
+#|
+#|        for code in (137, 139, -9, -11):
+#|            self.assertEqual(self.run_with(log, code).status, "none")
+#|            self.assertEqual(self.run_with(self.GOOD, code).status, "none")
 #|
 #|    def test_stopped_at_the_first_error(self):
 #|        """UVM leaves before the report phase: no evidence file, and a summary with one error. It is a failure all the same."""
@@ -20078,7 +20129,7 @@ if __name__ == "__main__":
 #|            with self.assertRaisesRegex(Stop, "incomplete"):
 #|                main(args + command)
 #|        self.assertTrue(all(f["status"] == "noresult" for f in led.load("faults")))
-#|        self.assertEqual(led.find("faults", "V001")["why"], "Segmentation fault")
+#|        self.assertEqual(led.find("faults", "V001")["why"], "tool or farm problem: Segmentation fault")
 #|        os.remove(crash)
 #|        timeout = os.path.join(self.d, "timeout")
 #|        open(timeout, "w").close()

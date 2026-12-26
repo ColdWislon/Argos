@@ -463,7 +463,7 @@ echo END >> evidence.txt
             with self.assertRaisesRegex(Stop, "incomplete"):
                 main(args + command)
         self.assertTrue(all(f["status"] == "noresult" for f in led.load("faults")))
-        self.assertEqual(led.find("faults", "V001")["why"], "Segmentation fault")
+        self.assertEqual(led.find("faults", "V001")["why"], "tool or farm problem: Segmentation fault")
         os.remove(crash)
         timeout = os.path.join(self.d, "timeout")
         open(timeout, "w").close()

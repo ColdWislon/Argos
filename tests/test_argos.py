@@ -193,7 +193,7 @@ class Verdicts(Tmp):
         cases = [
             ("UVM_ERROR ./tb/env.svh(12) @ 1200: uvm_test_top.env.scbd [CHK_DATA] [REQ-004] got 12, expected 13\n" + self.GOOD, "fail", "CHK_DATA"),
             ("xmsim: *E,ASRTST (./top.sv,14): (time 25 NS) Assertion tb.dut.a_one has failed\n" + self.GOOD, "fail", "tb.dut.a_one"),
-            ("xmsim: *F,INTERR: INTERNAL ERROR\n", "fail", "F,INTERR"),
+            ("xmsim: *F,INTERR: INTERNAL ERROR\n", "none", None),
             ("UVM_FATAL @ 0: reporter [NOCOMP] No components instantiated.\n", "fail", "NOCOMP"),
         ]
         for log, status, ident in cases:
@@ -201,6 +201,44 @@ class Verdicts(Tmp):
             self.assertEqual((r.status, r.id), (status, ident), log)
         self.assertEqual(self.run_with("started\n", 124).status, "hang")
         self.assertEqual(self.run_with("xmsim: *F,NOLICN: license checkout failed\n", 1).status, "none")
+
+    def test_bench_messages_are_not_infrastructure_diagnostics(self):
+        cases = [
+            ("UVM_ERROR a.sv(3) @ 100: env.sb [CHK_ERR] [REQ-012] internal error flag not raised", "fail", "CHK_ERR"),
+            ("UVM_ERROR a.sv(3) @ 100: env.sb [CHK_JOB] [REQ-013] job lost after flush", "fail", "CHK_JOB"),
+            ("UVM_INFO a.sv(3) @ 5: env.drv [DMA] checking job lost interrupt", "pass", None),
+            ("UVM_WARNING @ 1: env.drv [WARN] host lost, job evicted", "pass", None),
+            ("UVM_INFO @ 5: env.drv [DMA] checking *F,NOLICN: license checkout failed", "pass", None),
+            ("UVM_FATAL @ 2: env.sb [CHK_HOST] [REQ-014] host lost", "fail", "CHK_HOST"),
+            ("xmsim: *E,ASRTST (a.sv,3): (time 1 NS) Assertion tb.check failed: job lost", "fail", "tb.check"),
+            ("[100] %Error: a.sv:3: Assertion failed in tb.check: internal error", "fail", "tb.check"),
+        ]
+        for message, status, ident in cases:
+            with self.subTest(message=message):
+                r = self.run_with(message + "\n" + self.GOOD + "ARGOS_PINS 00ff\n")
+                self.assertEqual((r.status, r.id, r.pins), (status, ident, "00ff"))
+                if status == "fail":
+                    self.assertEqual(r.fault_verdict(), "detected")
+
+    def test_independent_outage_overrides_bench_failure(self):
+        log = "UVM_ERROR a.sv(3) @ 100: env.sb [CHK_JOB] [REQ-013] job lost after flush\n"
+        cases = [
+            ("xmsim: *F,NOLICN: license checkout failed", "*F,NOLICN"),
+            ("No space left on device", "No space left on device"),
+            ("LSF: TERM_MEMLIMIT", "TERM_MEMLIMIT"),
+            ("Segmentation fault", "Segmentation fault"),
+            ("xmsim: *F,INTERR: INTERNAL ERROR", "*F,INTERR"),
+        ]
+        for problem, cause in cases:
+            with self.subTest(problem=problem):
+                r = self.run_with(log + problem + "\n" + self.GOOD + "ARGOS_PINS 00ff\n")
+                self.assertEqual(r.status, "none")
+                self.assertEqual(r.why, "tool or farm problem: " + cause)
+                self.assertEqual(r.fault_verdict(True), "noresult")
+
+        for code in (137, 139, -9, -11):
+            self.assertEqual(self.run_with(log, code).status, "none")
+            self.assertEqual(self.run_with(self.GOOD, code).status, "none")
 
     def test_stopped_at_the_first_error(self):
         """UVM leaves before the report phase: no evidence file, and a summary with one error. It is a failure all the same."""
