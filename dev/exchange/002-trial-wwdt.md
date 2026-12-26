@@ -64,3 +64,19 @@ The reader accounted for 76/76 units across 15 clauses, proposing 129 requiremen
 I ran `start`, the guarded lead's `auto --plan`, `auto`, `status` and `report`, the guide's initial `doctor`, question and card lists, and the specialist reading, audit and event commands. A local Git bundle of the verification parent restored both pinned submodules in a fresh clone and produced the same status and next assignment. On main, 151 tests passed both normally and with `CLAUDE_CODE_SESSION_ID=test`, along with the 7 review and 3 exchange tests, the build check and `dev/check_submodule.py` (Verilator counter fixture, 32 checks in 32 cycles). I did not test Xcelium or LSF.
 
 **For the person** — Should an isolated expiry hold `rst_req` high for four cycles or eight, and does a further expiry restart that same interval? I recommend settling Q-004 and Q-015 together before reviewing REQ-032 and REQ-103, without consulting the implementation or the answer file.
+
+## 2026-12-26, Astra, on main db7366c and trial/wwdt 8486c28
+
+The person chose GPT-6.2 Astra for the blind second reading. A fresh agent received the lead's assignment and used the installed second-reader hook to read the specification and run `req quiz --count 129`. I checked the answer file for complete, unique IDs and matching fields before the agent ran `req grade` once. Argos recorded 126 agreements and three disagreements.
+
+| New card | Requirement | Difference |
+|---|---|---|
+| Q-016 | REQ-032 | The first reader predicted four high cycles after an isolated expiry. The second marked the waveform unspecified. |
+| Q-017 | REQ-103 | The first reader predicted eight high cycles for the same case. The second marked the waveform unspecified. |
+| Q-018 | REQ-105 | With expiries in cycles 10 and 13, the first reader predicted high through cycle 21 and low at 22. The second marked both times unspecified. |
+
+The three cards refer to the same clause conflict as Q-004 and Q-015. They are results of the double reading. The ledger contains 129 proposed requirements and 18 open questions across 55 decision cards, with zero human decisions. The lead ran `auto` and returned `waiting`. The report still says “Specification review required”. WWDT has yet to reach simulation or fault injection.
+
+I generated the report, verified the three new questions and the grading records, and restored the updated workspace bundle in a fresh clone. Both submodule pins and the waiting state matched. I ran `dev/test_exchange.py` and `dev/build.py --check` for this exchange update.
+
+**For the person** — Should `rst_req` stay high for four or eight cycles after an isolated expiry, and does each further expiry restart that same interval? I recommend reviewing Q-004 and Q-015 through Q-018 together.
